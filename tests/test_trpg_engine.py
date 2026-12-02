@@ -11,6 +11,7 @@ from backend.trpg.stream_parser import (
     detect_and_trim_stream_loop,
     extract_action_choices,
     extract_thinking_block,
+    strip_distilled_artifact_tags,
 )
 
 
@@ -106,6 +107,89 @@ class TrpgEngineTests(unittest.TestCase):
         trimmed, hit = detect_and_trim_stream_loop(loop_text)
         self.assertTrue(hit)
         self.assertLess(len(trimmed), len(loop_text))
+
+        # System hint banners should be stripped cleanly without removing surrounding prose
+        noisy = (
+            "走廊尽头传来金属摩擦声。\n"
+            "【系统提示：洛云用大腿顶入并摩擦，风险骤升。】\n"
+            "> **【GM提示：敌人即将动手】**\n"
+            "她猛地屏住呼吸。[系统播报：进入警惕]"
+        )
+        cleaned = strip_distilled_artifact_tags(noisy)
+        self.assertIn("走廊尽头传来金属摩擦声。", cleaned)
+        self.assertIn("她猛地屏住呼吸。", cleaned)
+        self.assertNotIn("系统提示", cleaned)
+        self.assertNotIn("GM提示", cleaned)
+        self.assertNotIn("系统播报", cleaned)
+        frozen_noisy = build_prompt_frozen_content(noisy)
+        self.assertNotIn("系统提示", frozen_noisy)
+
+    def test_swat2_nested_terminal_choices_and_state_sync(self) -> None:
+        sample = (
+            "<details open>\n"
+            "<summary>SYSTEM TERMINAL</summary>\n"
+            "{ 2032-08-15 23:32 | 废弃仓库外围 }\n\n"
+            "【游戏推演内容】\n"
+            "雨夜潜入正式开始。\n\n"
+            "<details open>\n"
+            "<summary>主角信息</summary>\n\n"
+            "**主武器：** HK416突击步枪\n"
+            "**头部：** 战术头盔\n"
+            "**随身物品：** 震撼弹x2、战术手电\n\n"
+            "**状态：**\n"
+            "* **HP:** 92/100\n"
+            "</details>\n\n"
+            "<details open>\n"
+            "<summary>NPC信息</summary>\n\n"
+            "**姓名：** 首领鲁克\n"
+            "**身份：** 军火黑帮头目\n"
+            "* **HP:** 100/100\n"
+            "* **状态:** 持枪戒备\n"
+            "**关系概述：** 敌对首领\n\n"
+            "---\n\n"
+            "</details>\n\n"
+            "<details open>\n"
+            "<summary>系统面板</summary>\n\n"
+            "> **当前阶段：** 【潜行阶段】\n"
+            "> **时间：** 23:32\n"
+            "> **当前暴露/拘束状态：** 未暴露\n"
+            "> **主线目标：**\n"
+            "> - [✓] ~~抵达潜入点~~\n"
+            "> - [ ] 破坏供电箱\n"
+            "> **支线与突发目标：**\n"
+            "> - [!] **【可接取/新触发】** 窃听守卫加密电台\n"
+            "> **属性评级：** 力量B / 敏捷B / 智力A / 意志B\n"
+            "> **数值监控：** 恶堕/屈服度 12/100、理智/抗性 88/100\n"
+            "</details>\n\n"
+            "<details open>\n"
+            "<summary>行动推荐</summary>\n\n"
+            "1. 贴墙潜行靠近配电室\n"
+            "2. 投掷震撼弹强攻正门\n"
+            "3. 架设望远镜侦察哨位\n"
+            "4. 搜刮货箱外围补给\n"
+            "5. 窃听守卫电台频道\n"
+            "6. 自动行动（主角自己决定）\n"
+            "7. 自定义行动：你可以无视以上建议，自行输入任何指令、对话或动作\n"
+            "</details>\n\n"
+            "</details>\n"
+        )
+        choices = extract_action_choices(sample)
+        self.assertEqual(len(choices), 6)
+        self.assertEqual(choices[0]["index"], 1)
+        self.assertEqual(choices[-1]["index"], 6)
+
+        st, patch = apply_ai_output_to_state(empty_game_state(), sample)
+        self.assertIsNone(patch)
+        res_map = {r["key"]: r for r in st["resources"]}
+        self.assertEqual(res_map["hp"]["current"], 92)
+        self.assertEqual(res_map["corruption"]["current"], 12)
+        self.assertEqual(res_map["sanity"]["current"], 88)
+        self.assertEqual(st["attributes"], {"力量": "B", "敏捷": "B", "智力": "A", "意志": "B"})
+        self.assertEqual(st["equipment"]["主武器"]["name"], "HK416突击步枪")
+        self.assertEqual(len(st["quests"]), 3)
+        self.assertEqual(st["npcs"][0]["name"], "首领鲁克")
+        self.assertEqual(st["scene"]["location"], "废弃仓库外围")
+        self.assertIn("潜行阶段", st["scene"]["condition"])
 
 
 if __name__ == "__main__":

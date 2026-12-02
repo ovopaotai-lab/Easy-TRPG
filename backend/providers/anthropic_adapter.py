@@ -98,7 +98,7 @@ def build_anthropic_payload(
         # Anthropic extended thinking requires temperature == 1.0
         body["temperature"] = 1.0
     else:
-        body["top_p"] = float(params.get("top_p") if params.get("top_p") is not None else 0.9)
+        body["top_p"] = float(params.get("top_p") if params.get("top_p") is not None else 0.95)
 
     return body, "/messages"
 

@@ -36,6 +36,7 @@ def update_character_card(card_id: str, payload: Dict[str, Any], username: str =
     db = get_user_db(username)
     data = dict(payload)
     data["id"] = sanitize_id(card_id)
+    data["user_customized"] = True
     saved = db.save_card(data)
     return {"status": "ok", "card": saved}
 

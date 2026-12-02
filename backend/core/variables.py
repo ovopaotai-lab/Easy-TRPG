@@ -26,7 +26,6 @@ def interpolate_variables(
     *,
     user_name: str = "玩家",
     char_name: str = "",
-    persona_desc: str = "",
 ) -> str:
     if not text:
         return ""
@@ -44,7 +43,6 @@ def interpolate_variables(
     builtin = {
         "user": user_name or values.get("user") or "玩家",
         "char": char_name or values.get("char") or "主持人",
-        "persona": persona_desc or values.get("persona") or "",
         "date": now.strftime("%Y-%m-%d"),
         "time": now.strftime("%H:%M"),
         "weekday": now.strftime("%A"),

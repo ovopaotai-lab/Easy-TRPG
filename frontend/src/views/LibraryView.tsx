@@ -1,7 +1,8 @@
-import React, { useState } from "react";
-import { Check, Download, Image as ImageIcon, Pencil, Play, Plus, Trash2, Upload, User } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Check, ChevronDown, ChevronUp, Download, Image as ImageIcon, Pencil, Play, Plus, Trash2, Upload, User } from "lucide-react";
 import { apiFetch } from "../api/client";
 import { CharacterCardEditorModal, ProjectEditorModal } from "../components/library/LibraryEditors";
+import { t } from "../i18n";
 import { useAppStore } from "../stores/useAppStore";
 import type { CharacterCard, ProjectData } from "../types/api";
 
@@ -12,8 +13,8 @@ export function LibraryView() {
     exploreApps,
     projects,
     cards,
-    personas,
     experienceMode,
+    lang,
     installExploreCampaign,
     selectProject,
     refreshProjectsAndExplore,
@@ -21,13 +22,21 @@ export function LibraryView() {
     notify,
   } = useAppStore();
 
-  const [subTab, setSubTab] = useState<"featured" | "mine" | "cards" | "personas" | "gallery">("featured");
+  const [subTab, setSubTab] = useState<"featured" | "mine" | "cards" | "gallery">("featured");
   const [editMode, setEditMode] = useState(false);
   const [editingProject, setEditingProject] = useState<{ data: Partial<ProjectData>; isNew?: boolean } | null>(null);
   const [editingCard, setEditingCard] = useState<{ data: Partial<CharacterCard>; isNew?: boolean } | null>(null);
   const [gallery, setGallery] = useState<any[]>([]);
-  const [newPersonaName, setNewPersonaName] = useState("");
-  const [newPersonaDesc, setNewPersonaDesc] = useState("");
+  const [expandedDetailIds, setExpandedDetailIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (experienceMode === "simple") {
+      if (subTab !== "featured" && subTab !== "mine") {
+        setSubTab("featured");
+      }
+      setEditMode(false);
+    }
+  }, [experienceMode, subTab]);
 
   const reloadCards = async () => {
     const list = await apiFetch<CharacterCard[]>("/api/character_cards");
@@ -74,43 +83,31 @@ export function LibraryView() {
     notify(`已导入角色卡「${res.card.name}」`);
   };
 
-  const handleCreatePersona = async () => {
-    if (!newPersonaName.trim()) return;
-    await apiFetch("/api/personas", {
-      method: "POST",
-      body: JSON.stringify({ name: newPersonaName.trim(), description: newPersonaDesc.trim(), is_default: false }),
-    });
-    const list = await apiFetch<any>("/api/personas");
-    useAppStore.setState({ personas: list.personas || [] });
-    setNewPersonaName("");
-    setNewPersonaDesc("");
-    notify("人设已保存");
-  };
-
   return (
     <div className="h-full overflow-y-auto p-3 sm:p-6">
       <div className="mx-auto max-w-5xl space-y-4 sm:space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           <div className="flex flex-wrap gap-1.5">
             {(
-              [
-                ["featured", "精选剧本"],
-                ["mine", "我的剧本"],
-                ["cards", "角色卡"],
-                ...(experienceMode === "pro"
-                  ? [
-                      ["personas", "玩家人设"],
-                      ["gallery", "素材图库"],
-                    ]
-                  : []),
-              ] as Array<[typeof subTab, string]>
+              experienceMode === "pro"
+                ? [
+                    ["featured", t(lang, "lib.featured")],
+                    ["mine", t(lang, "lib.mine")],
+                    ["cards", t(lang, "lib.cards")],
+                    ["gallery", t(lang, "lib.gallery")],
+                  ]
+                : [
+                    ["featured", t(lang, "lib.featured")],
+                    ["mine", t(lang, "lib.mine")],
+                  ]
             ).map(([k, lbl]) => (
               <button
                 key={k}
                 type="button"
                 onClick={() => {
-                  setSubTab(k);
-                  if (k === "gallery") loadGallery();
+                  const nextTab = k as typeof subTab;
+                  setSubTab(nextTab);
+                  if (nextTab === "gallery") loadGallery();
                 }}
                 className="rounded-lg border px-2.5 sm:px-3 py-1.5 text-xs font-medium"
                 style={{
@@ -124,48 +121,54 @@ export function LibraryView() {
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            {editMode && (subTab === "mine" || subTab === "featured") && (
+          {experienceMode === "pro" ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {editMode && (subTab === "mine" || subTab === "featured") && (
+                <button
+                  type="button"
+                  onClick={() => setEditingProject({ data: { name: "", category: lang === "en-US" ? "TRPG" : "跑团", ruleset: "d20" }, isNew: true })}
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 sm:px-3 py-1.5 font-medium"
+                  style={{ background: "var(--accent)", color: "var(--accent-fg)" }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t(lang, "lib.newCard")}
+                </button>
+              )}
+              {editMode && subTab === "cards" && (
+                <button
+                  type="button"
+                  onClick={() => setEditingCard({ data: { name: "", description: "", tags: [] }, isNew: true })}
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 sm:px-3 py-1.5 font-medium"
+                  style={{ background: "var(--accent)", color: "var(--accent-fg)" }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t(lang, "lib.newChar")}
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setEditingProject({ data: { name: "", category: "跑团", ruleset: "d20" }, isNew: true })}
-                className="inline-flex items-center gap-1 rounded-lg px-2.5 sm:px-3 py-1.5 font-medium"
-                style={{ background: "var(--accent)", color: "var(--accent-fg)" }}
+                onClick={() => setEditMode((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 sm:px-3 py-1.5 font-medium transition"
+                style={{
+                  borderColor: editMode ? "var(--accent)" : "var(--border-strong)",
+                  background: editMode ? "var(--accent-soft)" : "var(--bg-panel)",
+                  color: editMode ? "var(--accent)" : "var(--text-primary)",
+                }}
               >
-                <Plus className="h-3.5 w-3.5" />
-                新建剧本
+                {editMode ? <Check className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
+                {editMode ? t(lang, "lib.exitEdit") : t(lang, "lib.editMode")}
               </button>
-            )}
-            {editMode && subTab === "cards" && (
-              <button
-                type="button"
-                onClick={() => setEditingCard({ data: { name: "", description: "", tags: [] }, isNew: true })}
-                className="inline-flex items-center gap-1 rounded-lg px-2.5 sm:px-3 py-1.5 font-medium"
-                style={{ background: "var(--accent)", color: "var(--accent-fg)" }}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                新建角色卡
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setEditMode((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 sm:px-3 py-1.5 font-medium transition"
-              style={{
-                borderColor: editMode ? "var(--accent)" : "var(--border-strong)",
-                background: editMode ? "var(--accent-soft)" : "var(--bg-panel)",
-                color: editMode ? "var(--accent)" : "var(--text-primary)",
-              }}
-            >
-              {editMode ? <Check className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
-              {editMode ? "退出编辑" : "编辑模式"}
-            </button>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 sm:px-3 py-1.5" style={{ borderColor: "var(--border-strong)" }}>
-              <Upload className="h-3.5 w-3.5" />
-              <span>导入酒馆卡<span className="hidden sm:inline"> (PNG/JSON)</span></span>
-              <input type="file" accept=".png,.json" className="hidden" onChange={subTab === "cards" ? handleImportCharCard : handleImportGameCard} />
-            </label>
-          </div>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 sm:px-3 py-1.5" style={{ borderColor: "var(--border-strong)" }}>
+                <Upload className="h-3.5 w-3.5" />
+                <span>{t(lang, "lib.importCard")}<span className="hidden sm:inline"> (PNG/JSON)</span></span>
+                <input type="file" accept=".png,.json" className="hidden" onChange={subTab === "cards" ? handleImportCharCard : handleImportGameCard} />
+              </label>
+            </div>
+          ) : (
+            <span className="hidden sm:inline text-[11px]" style={{ color: "var(--text-muted)" }}>
+              {t(lang, "lib.simpleHint")}
+            </span>
+          )}
         </div>
 
         {subTab === "featured" && (
@@ -183,23 +186,90 @@ export function LibraryView() {
                   }}
                 >
                   <div className="space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <h3 className="text-base font-semibold truncate">{displayApp.name}</h3>
-                        <span
-                          className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium"
-                          style={{ background: "var(--success-soft)", color: "var(--success)" }}
-                        >
-                          已安装
-                        </span>
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {displayApp.icon && (displayApp.icon.startsWith("/") || displayApp.icon.startsWith("http")) && (
+                          <img
+                            src={displayApp.icon}
+                            alt={displayApp.name}
+                            className="h-12 w-16 shrink-0 rounded-lg border object-cover"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <h3 className="text-base font-semibold truncate">{displayApp.name}</h3>
+                            {experienceMode === "pro" && (
+                              <span
+                                className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium"
+                                style={{
+                                  background: savedCopy ? "var(--success-soft)" : "var(--bg-elevated)",
+                                  color: savedCopy ? "var(--success)" : "var(--text-muted)",
+                                }}
+                              >
+                                {savedCopy ? "已安装" : "预设"}
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
                       <span className="shrink-0 rounded-full px-2.5 py-0.5 text-[11px]" style={{ background: "var(--accent-soft)", color: "var(--accent)" }}>
-                        {displayApp.category} · {displayApp.ruleset?.toUpperCase() || "D20"}
+                        {displayApp.category} · {displayApp.ruleset === "narrative" ? "自由推演" : displayApp.ruleset?.toUpperCase() || "D20"}
                       </span>
                     </div>
                     <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
                       {displayApp.description}
                     </p>
+                    {displayApp.detailed_description?.trim() && (
+                      <div className="space-y-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedDetailIds((prev) => ({
+                              ...prev,
+                              [app.id]: !prev[app.id],
+                            }))
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] font-medium hover:opacity-80"
+                          style={{ color: "var(--accent)" }}
+                        >
+                          <span>{expandedDetailIds[app.id] ? t(lang, "lib.hideDetails") : t(lang, "lib.details")}</span>
+                          {expandedDetailIds[app.id] ? (
+                            <ChevronUp className="h-3 w-3" />
+                          ) : (
+                            <ChevronDown className="h-3 w-3" />
+                          )}
+                        </button>
+                        {expandedDetailIds[app.id] && (
+                          <div
+                            className="rounded-xl border px-3 py-2 text-[11px] leading-relaxed space-y-1"
+                            style={{
+                              borderColor: "var(--border-subtle)",
+                              background: "var(--bg-elevated)",
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            {displayApp.detailed_description
+                              .split(/\r?\n/)
+                              .map((raw) => raw.trim())
+                              .filter((line) => line && !line.startsWith("###"))
+                              .map((line, idx) => {
+                                const cleaned = line.replace(/^[-•]\s*/, "");
+                                const m = cleaned.match(/^\*\*(.+?)\*\*[：:]\s*(.*)$/);
+                                if (m) {
+                                  return (
+                                    <div key={idx}>
+                                      <strong style={{ color: "var(--text-primary)" }}>{m[1]}：</strong>
+                                      <span>{m[2]}</span>
+                                    </div>
+                                  );
+                                }
+                                return <div key={idx}>{cleaned.replace(/\*\*/g, "")}</div>;
+                              })}
+                          </div>
+                        )}
+                      </div>
+                    )}
                     <div className="flex flex-wrap gap-1 pt-1">
                       {displayApp.tags?.map((tg) => (
                         <span key={tg} className="rounded px-2 py-0.5 text-[10px]" style={{ background: "var(--bg-elevated)", color: "var(--text-muted)" }}>
@@ -209,10 +279,19 @@ export function LibraryView() {
                     </div>
                   </div>
 
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs" style={{ borderColor: "var(--border-subtle)" }}>
-                    <span style={{ color: "var(--text-muted)" }}>
-                      世界书 {displayApp.world_book?.length || 0} 条 · 角色卡 {app.bundled_cards?.length || 0} 张
-                    </span>
+                  <div
+                    className={`mt-4 flex flex-wrap items-center gap-2 border-t pt-3 text-xs ${
+                      experienceMode === "pro" ? "justify-between" : "justify-end"
+                    }`}
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    {experienceMode === "pro" && (
+                      <span style={{ color: "var(--text-muted)" }}>
+                        {lang === "en-US"
+                          ? `Lorebook ${displayApp.world_book?.length || 0} · Chars ${app.bundled_cards?.length || 0}`
+                          : `世界书 ${displayApp.world_book?.length || 0} 条 · 角色卡 ${app.bundled_cards?.length || 0} 张`}
+                      </span>
+                    )}
                     <div className="flex items-center gap-1.5">
                       {editMode && (
                         <>
@@ -223,7 +302,7 @@ export function LibraryView() {
                             style={{ borderColor: "var(--border-strong)", color: "var(--text-primary)" }}
                           >
                             <Pencil className="h-3 w-3" />
-                            编辑
+                            {t(lang, "common.edit")}
                           </button>
                           {savedCopy && (
                             <button
@@ -233,7 +312,7 @@ export function LibraryView() {
                               style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
                             >
                               <Trash2 className="h-3 w-3" />
-                              删除
+                              {t(lang, "common.delete")}
                             </button>
                           )}
                         </>
@@ -245,7 +324,7 @@ export function LibraryView() {
                         style={{ background: "var(--accent)", color: "var(--accent-fg)" }}
                       >
                         <Play className="h-3.5 w-3.5" />
-                        开始游玩
+                        {t(lang, "lib.startPlay")}
                       </button>
                     </div>
                   </div>
@@ -274,7 +353,7 @@ export function LibraryView() {
                       <div className="flex items-center gap-1.5 shrink-0">
                         {editMode && isCore && (
                           <span className="rounded px-1.5 py-0.5 text-[10px]" style={{ background: "var(--bg-elevated)", color: "var(--text-muted)" }}>
-                            内置
+                            {t(lang, "lib.builtin")}
                           </span>
                         )}
                         <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
@@ -283,7 +362,7 @@ export function LibraryView() {
                       </div>
                     </div>
                     <p className="mt-1 line-clamp-2 text-xs" style={{ color: "var(--text-secondary)" }}>
-                      {p.description || "自定义跑团剧本"}
+                      {p.description || t(lang, "lib.customCardDesc")}
                     </p>
                   </div>
                   <div className="mt-4 flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -296,9 +375,9 @@ export function LibraryView() {
                       className="rounded-lg px-2.5 py-1 font-medium"
                       style={{ background: "var(--accent)", color: "var(--accent-fg)" }}
                     >
-                      游玩
+                      {experienceMode === "simple" ? t(lang, "lib.startPlay") : t(lang, "lib.play")}
                     </button>
-                    {editMode ? (
+                    {experienceMode === "pro" && editMode ? (
                       <>
                         <button
                           type="button"
@@ -307,7 +386,7 @@ export function LibraryView() {
                           style={{ borderColor: "var(--border-strong)", color: "var(--text-primary)" }}
                         >
                           <Pencil className="h-3 w-3" />
-                          编辑
+                          {t(lang, "common.edit")}
                         </button>
                         {!isCore && (
                           <button
@@ -317,11 +396,11 @@ export function LibraryView() {
                             style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
                           >
                             <Trash2 className="h-3 w-3" />
-                            删除
+                            {t(lang, "common.delete")}
                           </button>
                         )}
                       </>
-                    ) : (
+                    ) : experienceMode === "pro" ? (
                       <>
                         <a
                           href={`/api/projects/${p.id}/export_card?format=png`}
@@ -339,7 +418,7 @@ export function LibraryView() {
                           JSON
                         </a>
                       </>
-                    )}
+                    ) : null}
                   </div>
                 </div>
               );
@@ -366,7 +445,7 @@ export function LibraryView() {
                     </span>
                   </div>
                   <p className="line-clamp-3 text-xs" style={{ color: "var(--text-secondary)" }}>
-                    {c.description || c.personality || "暂无简介"}
+                    {c.description || c.personality || t(lang, "lib.emptyDesc")}
                   </p>
                 </div>
                 {editMode && (
@@ -378,7 +457,7 @@ export function LibraryView() {
                       style={{ borderColor: "var(--border-strong)", color: "var(--text-primary)" }}
                     >
                       <Pencil className="h-3 w-3" />
-                      编辑
+                      {t(lang, "common.edit")}
                     </button>
                     <button
                       type="button"
@@ -387,7 +466,7 @@ export function LibraryView() {
                       style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
                     >
                       <Trash2 className="h-3 w-3" />
-                      删除
+                      {t(lang, "common.delete")}
                     </button>
                   </div>
                 )}
@@ -396,66 +475,12 @@ export function LibraryView() {
           </div>
         )}
 
-        {subTab === "personas" && (
-          <div className="space-y-4">
-            <div className="rounded-xl border p-4 space-y-2" style={{ borderColor: "var(--border-subtle)", background: "var(--bg-panel)" }}>
-              <div className="text-xs font-semibold">新增玩家人设</div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <input
-                  value={newPersonaName}
-                  onChange={(e) => setNewPersonaName(e.target.value)}
-                  placeholder="人设名称（如 失忆游侠）"
-                  className="rounded-lg border px-3 py-1.5 text-xs outline-none"
-                  style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)" }}
-                />
-                <input
-                  value={newPersonaDesc}
-                  onChange={(e) => setNewPersonaDesc(e.target.value)}
-                  placeholder="外貌、背景与性格简述..."
-                  className="sm:col-span-2 rounded-lg border px-3 py-1.5 text-xs outline-none"
-                  style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)" }}
-                />
-              </div>
-              <button
-                type="button"
-                onClick={handleCreatePersona}
-                className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium"
-                style={{ background: "var(--accent)", color: "var(--accent-fg)" }}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                保存人设
-              </button>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {personas.map((p) => (
-                <div key={p.id} className="rounded-xl border p-3.5 flex items-start justify-between" style={{ borderColor: "var(--border-subtle)", background: "var(--bg-panel)" }}>
-                  <div>
-                    <div className="text-sm font-medium">{p.name}</div>
-                    <p className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>{p.description}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await apiFetch(`/api/personas/${p.id}`, { method: "DELETE" });
-                      const list = await apiFetch<any>("/api/personas");
-                      useAppStore.setState({ personas: list.personas || [] });
-                    }}
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
         {subTab === "gallery" && (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-5">
             {gallery.length === 0 ? (
               <div className="col-span-full py-12 text-center text-xs" style={{ color: "var(--text-muted)" }}>
                 <ImageIcon className="mx-auto mb-2 h-6 w-6 opacity-50" />
-                图库暂无素材
+                {t(lang, "lib.emptyGallery")}
               </div>
             ) : (
               gallery.map((g) => (

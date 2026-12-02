@@ -106,7 +106,10 @@ def toggle_favorite_model(payload: Dict[str, Any], username: str = Depends(get_c
 
 @router.post("/api/local_models/unload")
 async def unload_local_models_endpoint():
-    await shutdown_local_engines()
+    try:
+        await shutdown_local_engines(include_orphans=True)
+    except TypeError:
+        await shutdown_local_engines()
     # Also politely ask external Ollama if running
     try:
         async with httpx.AsyncClient(trust_env=False, timeout=2.0) as client:

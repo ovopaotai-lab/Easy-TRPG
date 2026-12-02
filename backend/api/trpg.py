@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""v2.0 TRPG superpowers: Swipes, DAG Branch Tree, Cryptographic Dice, Deterministic State, Author's Note, Group Chat, Personas, Presets, Chapters, FTS5 Search, Tokenizer."""
+"""v2.0 TRPG superpowers: Swipes, DAG Branch Tree, Cryptographic Dice, Deterministic State, Author's Note, Group Chat, Presets, Chapters, FTS5 Search, Tokenizer."""
 from __future__ import annotations
 
 import json
@@ -15,6 +15,13 @@ from backend.core.tokenizer import tokenize_text_async
 from backend.engines.llama_manager import ACTIVE_LLAMA_MODEL, ACTIVE_LLAMA_PORT
 from backend.storage.db import get_user_db
 from backend.trpg.dice import roll_dice_expression
+from backend.trpg.formula_engine import (
+    apply_rule_engine_stats_to_state,
+    get_rule_engine_templates,
+    resolve_project_rule_engine,
+    validate_and_test_rule_engine,
+)
+from backend.trpg.setup_deck import get_setup_deck_templates
 from backend.trpg.state_engine import apply_ai_output_to_state, empty_game_state
 
 router = APIRouter()
@@ -62,7 +69,14 @@ def switch_active_swipe(
     if idx < 0 or idx >= len(swipes):
         raise HTTPException(status_code=400, detail="候选索引越界")
     prev_state = msgs[cur_i - 1].get("state_snapshot") if cur_i > 0 else {}
+    proj = db.get_project(chat["project_id"]) or {}
     recomputed_state, _ = apply_ai_output_to_state(prev_state, swipes[idx]["content"])
+    recomputed_state, _ = apply_rule_engine_stats_to_state(
+        recomputed_state,
+        resolve_project_rule_engine(proj),
+        ai_text=swipes[idx]["content"],
+        is_init=False,
+    )
     db.set_active_swipe(cid, mid, idx, recomputed_state)
     return {"status": "ok", "chat": db.get_chat_full(cid)}
 
@@ -123,7 +137,9 @@ def update_chat_state(chat_id: str, payload: Dict[str, Any], username: str = Dep
     chat = db.get_chat_full(cid)
     if not chat:
         raise HTTPException(status_code=404, detail="对话不存在")
+    proj = db.get_project(chat["project_id"]) or {}
     new_state = empty_game_state(payload.get("state") or payload)
+    new_state, _ = apply_rule_engine_stats_to_state(new_state, resolve_project_rule_engine(proj), is_init=False)
     active_nid = chat.get("active_node_id")
     if active_nid:
         last_m = chat["messages"][-1] if chat.get("messages") else None
@@ -225,28 +241,6 @@ def add_chat_chapter(chat_id: str, payload: Dict[str, Any], username: str = Depe
     return {"status": "ok", "chapter": ch}
 
 
-# -------------------- Personas --------------------
-@router.get("/api/personas")
-def list_personas(username: str = Depends(get_current_user)):
-    return {"status": "ok", "personas": get_user_db(username).list_personas()}
-
-
-@router.post("/api/personas")
-@router.put("/api/personas/{persona_id}")
-def save_persona(payload: Dict[str, Any], persona_id: Optional[str] = None, username: str = Depends(get_current_user)):
-    data = dict(payload)
-    if persona_id:
-        data["id"] = sanitize_id(persona_id)
-    saved = get_user_db(username).save_persona(data)
-    return {"status": "ok", "persona": saved}
-
-
-@router.delete("/api/personas/{persona_id}")
-def delete_persona(persona_id: str, username: str = Depends(get_current_user)):
-    get_user_db(username).delete_persona(sanitize_id(persona_id))
-    return {"status": "ok"}
-
-
 # -------------------- Prompt Presets & ST Import --------------------
 @router.get("/api/presets")
 def list_presets(username: str = Depends(get_current_user)):
@@ -293,3 +287,22 @@ async def tokenize_endpoint(payload: Dict[str, Any]):
     llama_url = f"http://127.0.0.1:{ACTIVE_LLAMA_PORT}" if ACTIVE_LLAMA_MODEL else None
     cnt = await tokenize_text_async(txt, llama_base_url=llama_url)
     return {"status": "ok", "tokens": cnt, "exact": bool(llama_url)}
+
+
+@router.get("/api/trpg/rule_templates")
+def list_rule_templates(username: str = Depends(get_current_user)):
+    return {"status": "ok", "templates": get_rule_engine_templates()}
+
+
+@router.get("/api/trpg/setup_deck_templates")
+def list_setup_deck_templates(lang: Optional[str] = None, username: str = Depends(get_current_user)):
+    eff_lang = lang or str((get_user_db(username).get_settings() or {}).get("language") or "zh-CN")
+    return {"status": "ok", "templates": get_setup_deck_templates(lang=eff_lang)}
+
+
+@router.post("/api/trpg/test_rule_engine")
+def test_rule_engine_route(payload: Dict[str, Any], username: str = Depends(get_current_user)):
+    re_raw = payload.get("rule_engine") if isinstance(payload.get("rule_engine"), dict) else payload
+    test_in = payload.get("test_input") if isinstance(payload.get("test_input"), dict) else {}
+    res = validate_and_test_rule_engine(re_raw, test_in)
+    return {"status": "ok", **res}

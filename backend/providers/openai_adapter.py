@@ -29,13 +29,13 @@ def build_openai_payload(
     engine = str(endpoint.get("engine") or "openai").lower()
     is_local = bool(endpoint.get("is_local", False))
     max_tok = int(params.get("max_tokens") or 8192)
-    temp = float(params.get("temperature") if params.get("temperature") is not None else 0.68)
-    top_p = float(params.get("top_p") if params.get("top_p") is not None else 0.90)
+    temp = float(params.get("temperature") if params.get("temperature") is not None else 0.7)
+    top_p = float(params.get("top_p") if params.get("top_p") is not None else 0.95)
     top_k = int(params.get("top_k") if params.get("top_k") is not None else 40)
-    min_p = float(params.get("min_p") if params.get("min_p") is not None else 0.06)
-    rep_pen = float(params.get("repetition_penalty") if params.get("repetition_penalty") is not None else 1.05)
-    freq_pen = float(params.get("frequency_penalty") if params.get("frequency_penalty") is not None else 0.05)
-    pres_pen = float(params.get("presence_penalty") if params.get("presence_penalty") is not None else 0.20)
+    min_p = float(params.get("min_p") if params.get("min_p") is not None else 0.05)
+    rep_pen = float(params.get("repetition_penalty") if params.get("repetition_penalty") is not None else 1.0)
+    freq_pen = float(params.get("frequency_penalty") if params.get("frequency_penalty") is not None else 0.0)
+    pres_pen = float(params.get("presence_penalty") if params.get("presence_penalty") is not None else 0.0)
 
     body: Dict[str, Any] = {
         "model": model,
@@ -58,17 +58,15 @@ def build_openai_payload(
             if chat_id:
                 body["id_slot"] = int(hashlib.md5(chat_id.encode("utf-8")).hexdigest()[:6], 16) % 4
             body["repeat_penalty"] = rep_pen
-            body["repeat_last_n"] = 1024
+            body["repeat_last_n"] = 64
             body["top_k"] = top_k
             body["min_p"] = min_p
-            body["dry_multiplier"] = 0.8
-            body["dry_base"] = 1.75
-            body["dry_allowed_length"] = 2
+            body["dry_multiplier"] = 0.0
             body["reasoning_budget"] = safe_think
             body["chat_template_kwargs"] = {"enable_thinking": bool(safe_think > 0)}
         elif engine == "strata":
             body["repetition_penalty"] = rep_pen
-            body["penalty_last_n"] = 1024
+            body["penalty_last_n"] = 64
             body["top_k"] = top_k
             body["min_p"] = min_p
             if safe_think > 0:
@@ -85,7 +83,7 @@ def build_openai_payload(
             body["min_p"] = min_p
             body["options"] = {
                 "repeat_penalty": rep_pen,
-                "repeat_last_n": 1024,
+                "repeat_last_n": 64,
                 "top_k": top_k,
                 "min_p": min_p,
                 "presence_penalty": pres_pen,

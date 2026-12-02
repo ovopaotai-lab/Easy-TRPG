@@ -12,6 +12,17 @@ from backend.config import (
     DEFAULT_UI_MODULES,
     normalize_project_schema,
 )
+from backend.content.swat2_preset import (
+    SWAT2_PROJECT_ID,
+    SWAT2_TAGS,
+    _LEGACY_SWAT2_TAGS,
+    build_swat2_campaign,
+)
+from backend.content.catalog_en import DEFAULT_PROJECTS_MAP_EN, EXPLORE_PRESET_APPS_EN
+
+
+def normalize_lang(lang: Any) -> str:
+    return "en-US" if str(lang or "").strip().lower().startswith("en") else "zh-CN"
 
 
 def _wb(idx: int, name: str, keys: List[str], content: str, *, constant: bool = False, group: str = "核心世界观", sec: List[str] | None = None) -> Dict[str, Any]:
@@ -517,16 +528,122 @@ def _build_flagship_campaigns() -> List[Dict[str, Any]]:
         ],
     })
 
-    return [c1, c2, c3, c4, c5]
+    return [build_swat2_campaign(), c1, c2, c3, c4, c5]
 
 
 DEFAULT_PROJECTS_MAP = _build_default_projects()
 EXPLORE_PRESET_APPS: List[Dict[str, Any]] = _build_flagship_campaigns()
 
+BUILTIN_PROJECT_IDS = set(DEFAULT_PROJECTS_MAP.keys()) | {a["id"] for a in EXPLORE_PRESET_APPS}
+BUILTIN_CARD_IDS = {
+    bc["id"]
+    for apps in (EXPLORE_PRESET_APPS, EXPLORE_PRESET_APPS_EN)
+    for app in apps
+    for bc in (app.get("bundled_cards") or [])
+    if isinstance(bc, dict) and bc.get("id")
+}
+
+EXPLORE_CATEGORIES_ZH = ["全部", "我的剧本", "战术对抗", "奇幻冒险", "悬疑克苏鲁", "古风仙侠", "赛博朋克", "TRPG跑团"]
+EXPLORE_CATEGORIES_EN = ["All", "My Cards", "Tactical Warfare", "Dark Fantasy", "Cthulhu Mystery", "Wuxia & Xianxia", "Cyberpunk", "TRPG"]
+
+
+def get_default_projects_map(lang: str = "zh-CN") -> Dict[str, Dict[str, Any]]:
+    return DEFAULT_PROJECTS_MAP_EN if normalize_lang(lang) == "en-US" else DEFAULT_PROJECTS_MAP
+
+
+def get_explore_preset_apps(lang: str = "zh-CN") -> List[Dict[str, Any]]:
+    return EXPLORE_PRESET_APPS_EN if normalize_lang(lang) == "en-US" else EXPLORE_PRESET_APPS
+
+
+def get_explore_categories(lang: str = "zh-CN") -> List[str]:
+    return list(EXPLORE_CATEGORIES_EN if normalize_lang(lang) == "en-US" else EXPLORE_CATEGORIES_ZH)
+
+
+def get_builtin_project(project_id: str, lang: str = "zh-CN") -> Dict[str, Any] | None:
+    dmap = get_default_projects_map(lang)
+    if project_id in dmap:
+        cp = copy.deepcopy(dmap[project_id])
+        cp["user_customized"] = False
+        return cp
+    for app in get_explore_preset_apps(lang):
+        if app["id"] == project_id:
+            cp = copy.deepcopy(app)
+            cp["user_customized"] = False
+            return cp
+    return None
+
+
+def sync_builtin_projects_language(db: Any, lang: str) -> int:
+    """Switch unmodified built-in games & bundled cards to the active UI language."""
+    norm_lang = normalize_lang(lang)
+    updated = 0
+    for proj in db.list_projects():
+        pid = proj.get("id")
+        if pid not in BUILTIN_PROJECT_IDS or proj.get("user_customized"):
+            continue
+        tpl = get_builtin_project(pid, norm_lang)
+        if not tpl:
+            continue
+        tpl["created_at"] = proj.get("created_at", tpl.get("created_at"))
+        for keep_k in ("auto_optimize_history", "use_global_params", "completion_params"):
+            if keep_k in proj:
+                tpl[keep_k] = proj[keep_k]
+        tpl["user_customized"] = False
+        db.save_project(tpl)
+        updated += 1
+
+    # Sync unmodified bundled character cards
+    target_cards: Dict[str, Dict[str, Any]] = {}
+    for app in get_explore_preset_apps(norm_lang):
+        for bc in app.get("bundled_cards") or []:
+            if isinstance(bc, dict) and bc.get("id"):
+                target_cards[bc["id"]] = bc
+    for card in db.list_cards():
+        cid = card.get("id")
+        if cid in target_cards and not card.get("user_customized"):
+            new_card = copy.deepcopy(target_cards[cid])
+            new_card["created_at"] = card.get("created_at")
+            new_card["user_customized"] = False
+            db.save_card(new_card)
+
+    db.set_meta("builtin_lang", norm_lang)
+    return updated
+
 
 def ensure_default_projects_in_db(db: Any) -> None:
-    """Ensure the 3 default starter projects exist in user SQLite DB (non-destructive)."""
+    """Ensure the 3 default starter projects and flagship presets seed cleanly (non-destructive)."""
+    lang = normalize_lang((db.get_settings() or {}).get("language"))
     existing_ids = {p["id"] for p in db.list_projects()}
-    for pid, proj in DEFAULT_PROJECTS_MAP.items():
+    for pid, proj in get_default_projects_map(lang).items():
         if pid not in existing_ids:
-            db.save_project(copy.deepcopy(proj))
+            cp = copy.deepcopy(proj)
+            cp["user_customized"] = False
+            db.save_project(cp)
+    if db.get_meta("seeded_camp_swat_defeat_2") != "1":
+        if SWAT2_PROJECT_ID not in existing_ids:
+            swat = get_builtin_project(SWAT2_PROJECT_ID, lang)
+            if swat:
+                db.save_project(swat)
+        db.set_meta("seeded_camp_swat_defeat_2", "1")
+    if not db.get_meta("builtin_lang"):
+        db.set_meta("builtin_lang", lang)
+    if db.get_meta("seeded_camp_swat_defeat_2_v2") != "1":
+        existing_swat2 = db.get_project(SWAT2_PROJECT_ID)
+        if existing_swat2 and existing_swat2.get("tags") == _LEGACY_SWAT2_TAGS:
+            existing_swat2["tags"] = list(SWAT2_TAGS)
+            db.save_project(existing_swat2)
+        db.set_meta("seeded_camp_swat_defeat_2_v2", "1")
+    if db.get_meta("seeded_camp_swat_defeat_2_rule_engine_v1") != "1":
+        existing_swat2 = db.get_project(SWAT2_PROJECT_ID)
+        if existing_swat2:
+            raw_re = existing_swat2.get("rule_engine") or {}
+            if not raw_re.get("modifiers"):
+                db.save_project(existing_swat2)
+        db.set_meta("seeded_camp_swat_defeat_2_rule_engine_v1", "1")
+    if db.get_meta("seeded_camp_swat_defeat_2_setup_deck_v1") != "1":
+        existing_swat2 = db.get_project(SWAT2_PROJECT_ID)
+        if existing_swat2:
+            raw_sd = existing_swat2.get("setup_deck") or {}
+            if not raw_sd.get("sections"):
+                db.save_project(existing_swat2)
+        db.set_meta("seeded_camp_swat_defeat_2_setup_deck_v1", "1")

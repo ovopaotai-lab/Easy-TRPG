@@ -9,12 +9,26 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from backend.config import BASE_DIR
+import backend.config as cfg
 from backend.core.auth import get_current_user
+from backend.core.network import (
+    NETWORK_GATE_COOKIE,
+    build_network_info_payload,
+    detect_public_ip_direct,
+    get_request_client_scope,
+    load_network_config,
+    make_gate_cookie_token,
+    require_local_client,
+    save_network_config,
+    start_quick_tunnel,
+    stop_quick_tunnel,
+    verify_gate_cookie_token,
+    verify_passcode,
+)
 from backend.core.security import get_active_web_server_port, native_pick_path, open_directory_safely, require_loopback
 from backend.core.updater import check_for_update, download_and_apply_update, get_local_version
 from backend.engines.benchmark import get_benchmark_telemetry, run_benchmark_stream, run_parallel_benchmark_stream
@@ -32,36 +46,78 @@ def set_hot_reload_callback(fn) -> None:
     _HOT_RELOAD_CALLBACK = fn
 
 
-def _get_local_ip() -> str:
-    try:
-        for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
-            if ip.startswith(("192.168.", "10.")):
-                return ip
-    except Exception:
-        pass
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.connect(("8.8.8.8", 80))
-        return s.getsockname()[0]
-    except Exception:
-        return "127.0.0.1"
-    finally:
-        s.close()
-
-
 @router.get("/api/network_info")
-def api_network_info():
-    port = get_active_web_server_port()
-    ip = _get_local_ip()
-    pub_url = os.environ.get("PUBLIC_URL", "").strip()
-    pub_file = BASE_DIR / "public_url.txt"
-    if not pub_url and pub_file.is_file():
-        pub_url = pub_file.read_text(encoding="utf-8", errors="ignore").strip()
+def api_network_info(request: Request):
+    return build_network_info_payload(request)
+
+
+@router.post("/api/network/config", dependencies=[Depends(require_local_client)])
+def api_save_network_config(payload: Dict[str, Any], request: Request):
+    saved = save_network_config(payload)
+    if "public_url" in payload:
+        pub_file = Path(cfg.BASE_DIR) / "public_url.txt"
+        pub_val = saved.get("public_url") or ""
+        if pub_val:
+            pub_file.write_text(pub_val, encoding="utf-8")
+        elif pub_file.is_file():
+            pub_file.unlink()
+    return {"status": "ok", **build_network_info_payload(request)}
+
+
+@router.post("/api/network/detect_public_ip", dependencies=[Depends(require_local_client)])
+async def api_detect_public_ip():
+    res = await asyncio.to_thread(detect_public_ip_direct)
+    if res.get("ok") and res.get("ip"):
+        port = get_active_web_server_port() or 8765
+        res["suggested_url"] = f"http://{res['ip']}:{port}"
+    return res
+
+
+@router.post("/api/network/tunnel/start", dependencies=[Depends(require_local_client)])
+async def api_tunnel_start():
+    port = get_active_web_server_port() or 8765
+    res = await asyncio.to_thread(start_quick_tunnel, port)
+    return {"status": "ok", **res}
+
+
+@router.post("/api/network/tunnel/stop", dependencies=[Depends(require_local_client)])
+def api_tunnel_stop():
+    res = stop_quick_tunnel()
+    return {"status": "ok", **res}
+
+
+@router.get("/api/network/gate_status")
+def api_network_gate_status(request: Request):
+    scope, client_ip = get_request_client_scope(request)
+    net_cfg = load_network_config()
+    has_pw = bool(net_cfg.get("access_passcode_hash"))
+    needs_auth = bool(scope != "local" and net_cfg.get("require_remote_auth") and has_pw)
+    unlocked = True if not needs_auth else verify_gate_cookie_token(request.cookies.get(NETWORK_GATE_COOKIE), net_cfg)
     return {
-        "local_url": f"http://127.0.0.1:{port}",
-        "lan_url": f"http://{ip}:{port}",
-        "public_url": pub_url,
+        "client_scope": scope,
+        "client_ip": client_ip,
+        "access_mode": net_cfg.get("access_mode", "lan"),
+        "needs_auth": needs_auth,
+        "unlocked": unlocked,
     }
+
+
+@router.post("/api/network/unlock")
+def api_network_unlock(payload: Dict[str, Any], request: Request, response: Response):
+    net_cfg = load_network_config()
+    raw_code = str(payload.get("passcode") or "")
+    if not verify_passcode(raw_code, net_cfg):
+        raise HTTPException(status_code=401, detail="访问口令错误")
+    token = make_gate_cookie_token(net_cfg)
+    response.set_cookie(
+        key=NETWORK_GATE_COOKIE,
+        value=token,
+        max_age=7 * 24 * 3600,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return {"status": "ok", "unlocked": True}
 
 
 # -------------------- Backup --------------------
@@ -78,7 +134,7 @@ async def api_pick_backup_folder(payload: Dict[str, Any] = {}):
 
 @router.post("/api/backup/open-folder", dependencies=[Depends(require_loopback)])
 def api_open_backup_folder(payload: Dict[str, Any]):
-    p = Path(str(payload.get("folder_path") or BASE_DIR / "backups"))
+    p = Path(str(payload.get("folder_path") or cfg.BASE_DIR / "backups"))
     p.mkdir(parents=True, exist_ok=True)
     open_directory_safely(p)
     return {"status": "ok"}
@@ -86,7 +142,7 @@ def api_open_backup_folder(payload: Dict[str, Any]):
 
 @router.post("/api/backup/export-folder", dependencies=[Depends(require_loopback)])
 def api_export_backup(payload: Dict[str, Any], username: str = Depends(get_current_user)):
-    dest = Path(str(payload.get("folder_path") or BASE_DIR / "backups" / "manual_export"))
+    dest = Path(str(payload.get("folder_path") or cfg.BASE_DIR / "backups" / "manual_export"))
     return export_backup_to_folder(username, dest, payload)
 
 

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import unittest
 
+from backend.config import DEFAULT_SETTINGS, get_default_completion_params
 from backend.providers.anthropic_adapter import build_anthropic_payload
 from backend.providers.gemini_adapter import GEMINI_SAFETY_NONE, build_gemini_payload
+from backend.providers.openai_adapter import build_openai_payload
 from backend.providers.router import normalize_api_endpoint_and_protocol
 
 
@@ -69,6 +71,63 @@ class ProviderAdapterTests(unittest.TestCase):
         r_oai = normalize_api_endpoint_and_protocol("https://api.deepseek.com", "sk-ds-test", "auto")
         self.assertEqual(r_oai["protocol"], "openai")
         self.assertTrue(r_oai["base_url"].endswith("/v1"))
+
+    def test_standard_llm_defaults_and_no_repetition_penalty(self) -> None:
+        expected = {
+            "temperature": 0.7,
+            "repetition_penalty": 1.0,
+            "frequency_penalty": 0.0,
+            "presence_penalty": 0.0,
+            "top_p": 0.95,
+            "top_k": 40,
+            "min_p": 0.05,
+        }
+        comp = get_default_completion_params()
+        for k, v in expected.items():
+            self.assertEqual(comp[k], v)
+            self.assertEqual(DEFAULT_SETTINGS[k], v)
+
+        msgs = [{"role": "user", "content": "hi"}]
+
+        strata_body = build_openai_payload(
+            model="local/qwen",
+            messages=msgs,
+            endpoint={"engine": "strata", "is_local": True},
+            params={},
+        )
+        self.assertEqual(strata_body["temperature"], 0.7)
+        self.assertEqual(strata_body["top_p"], 0.95)
+        self.assertEqual(strata_body["top_k"], 40)
+        self.assertEqual(strata_body["min_p"], 0.05)
+        self.assertEqual(strata_body["repetition_penalty"], 1.0)
+        self.assertEqual(strata_body["presence_penalty"], 0.0)
+        self.assertEqual(strata_body["frequency_penalty"], 0.0)
+        self.assertEqual(strata_body["penalty_last_n"], 64)
+
+        llama_body = build_openai_payload(
+            model="local/llama",
+            messages=msgs,
+            endpoint={"engine": "llama", "is_local": True},
+            params={},
+        )
+        self.assertEqual(llama_body["repeat_penalty"], 1.0)
+        self.assertEqual(llama_body["repeat_last_n"], 64)
+        self.assertEqual(llama_body["presence_penalty"], 0.0)
+        self.assertEqual(llama_body["frequency_penalty"], 0.0)
+        self.assertEqual(llama_body["dry_multiplier"], 0.0)
+        self.assertNotIn("dry_base", llama_body)
+        self.assertNotIn("dry_allowed_length", llama_body)
+
+        cloud_body = build_openai_payload(
+            model="gpt-4o",
+            messages=msgs,
+            endpoint={"engine": "openai", "is_local": False},
+            params={},
+        )
+        self.assertEqual(cloud_body["temperature"], 0.7)
+        self.assertEqual(cloud_body["top_p"], 0.95)
+        self.assertNotIn("presence_penalty", cloud_body)
+        self.assertNotIn("frequency_penalty", cloud_body)
 
 
 if __name__ == "__main__":

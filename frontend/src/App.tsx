@@ -1,5 +1,7 @@
-import React, { useEffect } from "react";
-import { BookMarked, Cpu, Dices, MessageSquare, Settings, Sliders, Sparkles } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { BookMarked, Cpu, Dices, MessageSquare, Settings, Sliders, Sparkles, Wifi, X } from "lucide-react";
+import { apiFetch } from "./api/client";
+import { NetworkAccessPanel, type NetworkInfoState } from "./components/common/NetworkAccessPanel";
 import { OnboardingWizard } from "./components/onboarding/OnboardingWizard";
 import { t } from "./i18n";
 import { useAppStore } from "./stores/useAppStore";
@@ -25,18 +27,25 @@ export function App() {
     initApp,
     setTab,
     setExperienceMode,
+    setLang,
     saveSettingsPatch,
     openOnboarding,
   } = useAppStore();
 
+  const [showNetworkModal, setShowNetworkModal] = useState(false);
+  const [netInfo, setNetInfo] = useState<NetworkInfoState | null>(null);
+
   useEffect(() => {
     initApp();
+    apiFetch<NetworkInfoState>("/api/network_info")
+      .then((d) => setNetInfo(d))
+      .catch(() => {});
   }, []);
 
   if (!initialized) {
     return (
       <div className="flex h-full items-center justify-center text-sm" style={{ color: "var(--text-secondary)" }}>
-        正在加载 Easy-TRPG alpha 2.0...
+        {lang === "en-US" ? "Loading Easy-TRPG 2.1..." : "正在加载 Easy-TRPG 2.1..."}
       </div>
     );
   }
@@ -62,7 +71,7 @@ export function App() {
     ...remoteModels.filter((id) => !favSet.has(id)),
   ];
   const allModels = [
-    ...localModels.map((m) => ({ id: m.id, label: `[本地] ${m.name}` })),
+    ...localModels.map((m) => ({ id: m.id, label: `${t(lang, "header.localModelPrefix")} ${m.name}` })),
     ...sortedRemote.map((id) => ({ id, label: favSet.has(id) ? `★ ${id}` : id })),
   ];
 
@@ -108,7 +117,7 @@ export function App() {
             className="block min-w-0 flex-1 max-w-[190px] sm:flex-initial sm:w-auto sm:max-w-[200px] rounded-lg border px-2 sm:px-2.5 py-1 text-xs outline-none"
             style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
           >
-            <option value="">-- 选择模型 --</option>
+            <option value="">{t(lang, "header.selectModel")}</option>
             {allModels.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label}
@@ -116,28 +125,63 @@ export function App() {
             ))}
           </select>
 
+          {experienceMode === "pro" && (
+            <button
+              type="button"
+              onClick={() => setShowNetworkModal(true)}
+              title={netInfo ? `LAN: ${netInfo.lan_url}` : t(lang, "header.netModal")}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 sm:px-2.5 py-1"
+              style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
+            >
+              <Wifi className="h-3.5 w-3.5" style={{ color: netInfo?.access_mode === "public" ? "var(--success)" : "var(--accent)" }} />
+              <span className="hidden sm:inline">
+                {netInfo?.access_mode === "local"
+                  ? t(lang, "header.netLocal")
+                  : netInfo?.access_mode === "public"
+                  ? t(lang, "header.netPublic")
+                  : t(lang, "header.netLan")}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void setLang(lang === "en-US" ? "zh-CN" : "en-US")}
+            title={lang === "en-US" ? "Switch to 简体中文" : "Switch to English"}
+            className="inline-flex shrink-0 items-center justify-center rounded-lg border px-2 py-1 text-[11px] font-medium"
+            style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
+          >
+            {lang === "en-US" ? "中文" : "EN"}
+          </button>
+
           <button
             type="button"
             onClick={openOnboarding}
-            title="向导配置"
+            title={t(lang, "header.guideTitle")}
             className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 sm:px-2.5 py-1"
             style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
           >
             <Sparkles className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} />
-            <span className="hidden sm:inline">向导</span>
+            <span className="hidden sm:inline">{t(lang, "header.guide")}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setExperienceMode(experienceMode === "simple" ? "pro" : "simple")}
-            className="shrink-0 whitespace-nowrap rounded-lg border px-2 sm:px-2.5 py-1 font-medium"
+            title={experienceMode === "simple" ? t(lang, "mode.simple") : t(lang, "mode.pro")}
+            className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap rounded-lg border px-2 sm:px-2.5 py-1 font-medium"
             style={{
               borderColor: experienceMode === "pro" ? "var(--accent)" : "var(--border-subtle)",
               background: experienceMode === "pro" ? "var(--accent-soft)" : "var(--bg-input)",
               color: experienceMode === "pro" ? "var(--accent)" : "var(--text-secondary)",
             }}
           >
-            <span className="sm:hidden">{experienceMode === "simple" ? "简单" : "专业"}</span>
+            {experienceMode === "simple" ? (
+              <Sparkles className="h-3.5 w-3.5" />
+            ) : (
+              <Sliders className="h-3.5 w-3.5" />
+            )}
+            <span className="sm:hidden">{experienceMode === "simple" ? t(lang, "mode.simpleShort") : t(lang, "mode.proShort")}</span>
             <span className="hidden sm:inline">
               {experienceMode === "simple" ? t(lang, "mode.simple") : t(lang, "mode.pro")}
             </span>
@@ -184,6 +228,30 @@ export function App() {
       </nav>
 
       {showOnboarding && <OnboardingWizard />}
+
+      {showNetworkModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3">
+          <div
+            className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border p-4 sm:p-5 shadow-2xl"
+            style={{ background: "var(--bg-panel)", borderColor: "var(--border-strong)" }}
+          >
+            <div className="mb-3 flex items-center justify-between border-b pb-2" style={{ borderColor: "var(--border-subtle)" }}>
+              <span className="text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
+                {t(lang, "header.netModal")}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowNetworkModal(false)}
+                className="rounded-lg p-1 hover:opacity-80"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <NetworkAccessPanel compact onUpdated={(info) => setNetInfo(info)} />
+          </div>
+        </div>
+      )}
 
       {toastMsg && (
         <div

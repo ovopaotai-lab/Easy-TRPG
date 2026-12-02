@@ -34,6 +34,7 @@ Thumbs.db
 .vscode/
 .idea/
 .active_server_port
+public_url.txt
 
 # Clean Master Dev Pipeline Tools (excluded from end-user release packages)
 _dev_tools/

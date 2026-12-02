@@ -2,9 +2,14 @@
 """End-to-end FastAPI TestClient verification in an isolated temp workspace."""
 from __future__ import annotations
 
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+ROOT_DIR = str(Path(__file__).resolve().parent.parent)
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
 
 from fastapi.testclient import TestClient
 
@@ -13,6 +18,7 @@ import backend.core.auth as core_auth
 import backend.core.security as sec
 import backend.storage.backup as bkp
 from backend.app import create_app
+from backend.content.swat2_preset import SWAT2_SYSTEM_PROMPT
 from backend.storage.db import reset_db_cache
 
 
@@ -72,18 +78,53 @@ class ApiE2ETests(unittest.TestCase):
 
         r_ver = self.client.get("/api/system/version")
         self.assertEqual(r_ver.status_code, 200)
-        self.assertEqual(cfg.APP_VERSION, "alpha 2.0")
+        self.assertEqual(cfg.APP_VERSION, "2.1")
         self.assertEqual(r_ver.json()["version"], cfg.APP_VERSION)
 
         r_pre = self.client.get("/api/system/preflight")
         self.assertEqual(r_pre.status_code, 200)
         self.assertIn("hardware", r_pre.json())
 
-        # Explore returns 5 handcrafted flagship campaigns
+        # Explore returns 6 handcrafted flagship campaigns (with 特警败北模拟器2 first)
         r_exp = self.client.get("/api/explore")
         self.assertEqual(r_exp.status_code, 200)
         apps = r_exp.json()["apps"]
-        self.assertEqual(len(apps), 5)
+        self.assertEqual(len(apps), 6)
+        self.assertEqual(apps[0]["id"], "camp_swat_defeat_2")
+
+        # Install & verify 特警败北模拟器2 preset + static assets
+        r_swat = self.client.post("/api/explore/install", json={"app_id": "camp_swat_defeat_2"}, headers=self.hdr)
+        self.assertEqual(r_swat.status_code, 200)
+        swat_proj = r_swat.json()["project"]
+        self.assertEqual(swat_proj["system_prompt"], SWAT2_SYSTEM_PROMPT)
+        for bad_kw in ("警视厅", "SAT-B", "少年武装", "今野秀则", "无护裆", "蓝色修身"):
+            self.assertNotIn(bad_kw, swat_proj["system_prompt"])
+            self.assertNotIn(bad_kw, swat_proj["description"])
+            self.assertNotIn(bad_kw, swat_proj.get("detailed_description", ""))
+        self.assertGreaterEqual(len(swat_proj["suffix"]), 80)
+        self.assertIn("战争迷雾", swat_proj["suffix"])
+        self.assertIn("果断", swat_proj["suffix"])
+        self.assertIn("战争迷雾", swat_proj["system_prompt"])
+        self.assertFalse(swat_proj["status_panel_enabled"])
+        self.assertEqual(swat_proj["guided_meta"]["setup_deck"], "swat2")
+        for req_tag in ("BG", "BL", "MOB"):
+            self.assertIn(req_tag, swat_proj["tags"])
+        swat_chat = self.client.get(f"/api/chats/{r_swat.json()['chat_id']}").json()
+        self.assertEqual(len(swat_chat["messages"]), 0)
+        self.assertEqual(self.client.get("/static/presets/swat2/cover.jpg").status_code, 200)
+
+        # User edits to an already-installed preset must survive re-clicking "开始游玩" (/api/explore/install)
+        edited_payload = dict(swat_proj)
+        edited_payload["description"] = "玩家自定义简介测试"
+        edited_payload["system_prompt"] = swat_proj["system_prompt"] + "\n# 自定义补充"
+        r_save_edit = self.client.post("/api/projects", json=edited_payload, headers=self.hdr)
+        self.assertEqual(r_save_edit.status_code, 200)
+        self.assertEqual(r_save_edit.json()["project"]["description"], "玩家自定义简介测试")
+
+        r_reinstall = self.client.post("/api/explore/install", json={"app_id": "camp_swat_defeat_2"}, headers=self.hdr)
+        self.assertEqual(r_reinstall.status_code, 200)
+        self.assertEqual(r_reinstall.json()["project"]["description"], "玩家自定义简介测试")
+        self.assertTrue(r_reinstall.json()["project"]["system_prompt"].endswith("# 自定义补充"))
 
         r_inst = self.client.post("/api/explore/install", json={"app_id": "camp_ashbell"}, headers=self.hdr)
         self.assertEqual(r_inst.status_code, 200)
@@ -100,7 +141,7 @@ class ApiE2ETests(unittest.TestCase):
         self.assertEqual(r_roll.status_code, 200)
         self.assertIn("total", r_roll.json()["roll"])
 
-        # Models, settings, personas, presets
+        # Models, settings, presets (personas endpoint removed in 2.1)
         self.assertEqual(self.client.get("/api/models").status_code, 200)
         r_set = self.client.get("/api/settings")
         self.assertEqual(r_set.status_code, 200)
@@ -109,8 +150,28 @@ class ApiE2ETests(unittest.TestCase):
         self.assertEqual(r_put_s.status_code, 200)
         self.assertEqual(self.client.get("/api/settings").json()["experience_mode"], "pro")
 
-        self.assertEqual(self.client.get("/api/personas").status_code, 200)
+        self.assertEqual(self.client.get("/api/personas").status_code, 404)
         self.assertEqual(self.client.get("/api/presets").status_code, 200)
+
+        # Switch language to en-US -> built-in projects & explore apps switch cleanly, custom cards stay untouched
+        r_lang_en = self.client.post("/api/settings", json={"language": "en-US"}, headers=self.hdr)
+        self.assertEqual(r_lang_en.status_code, 200)
+        en_projs = {p["id"]: p for p in self.client.get("/api/projects").json()}
+        self.assertEqual(en_projs["proj_fast_trpg"]["name"], "Quick TRPG")
+        self.assertEqual(en_projs["camp_ashbell"]["name"], "Ashbell Belfry: Saintess & Inquisitor")
+        # Customized camp_swat_defeat_2 from earlier step must preserve user edits across language toggle
+        self.assertEqual(en_projs["camp_swat_defeat_2"]["description"], "玩家自定义简介测试")
+        en_exp = {p["id"]: p for p in self.client.get("/api/explore").json()["apps"]}
+        self.assertEqual(en_exp["camp_swat_defeat_2"]["name"], "SWAT Defeat Simulator 2")
+        self.assertEqual(en_exp["camp_ashbell"]["name"], "Ashbell Belfry: Saintess & Inquisitor")
+        # Customize a project then toggle back to zh-CN -> customized project is preserved
+        custom_fast = dict(en_projs["proj_fast_trpg"])
+        custom_fast["name"] = "My Custom Fast Card"
+        self.client.post("/api/projects", json=custom_fast, headers=self.hdr)
+        self.client.post("/api/settings", json={"language": "zh-CN"}, headers=self.hdr)
+        zh_projs = {p["id"]: p for p in self.client.get("/api/projects").json()}
+        self.assertEqual(zh_projs["proj_fast_trpg"]["name"], "My Custom Fast Card")
+        self.assertEqual(zh_projs["camp_ashbell"]["name"], "灰雾钟楼：圣女与审讯官")
 
         # Create project & chat directly
         r_proj = self.client.post(

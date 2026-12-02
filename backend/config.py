@@ -30,7 +30,7 @@ ACTIVE_PORT_FILE = DATA_DIR / ".active_server_port"
 for _d in (DATA_DIR, MODELS_DIR, MODEL_DIR, USERS_DIR, BACKUP_ROOT_DIR, ENGINE_LOGS_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
-APP_VERSION = "alpha 2.0"
+APP_VERSION = "2.1"
 SCHEMA_VERSION = 2
 CONTENT_SCALE_FEATURE_ENABLED = False
 
@@ -135,13 +135,13 @@ def atomic_write_json(
 
 def get_default_completion_params() -> Dict[str, Any]:
     return {
-        "temperature": 0.68,
-        "repetition_penalty": 1.05,
-        "frequency_penalty": 0.05,
-        "presence_penalty": 0.20,
-        "top_p": 0.90,
+        "temperature": 0.7,
+        "repetition_penalty": 1.0,
+        "frequency_penalty": 0.0,
+        "presence_penalty": 0.0,
+        "top_p": 0.95,
         "top_k": 40,
-        "min_p": 0.06,
+        "min_p": 0.05,
         "max_tokens": 8192,
         "context_mode": "tokens",
         "context": 96,
@@ -152,6 +152,15 @@ def get_default_completion_params() -> Dict[str, Any]:
         "kv_cache_mode": "stable_chunked",
     }
 
+
+DEFAULT_SUMMARIZE_PROMPT = (
+    "请将「已有前情摘要」与「新增剧情片段」合并压缩为 400 字以内的紧凑前情纪要，"
+    "保留关键事件、角色状态、道具变化、NPC 关系与未解伏笔，不要遗漏重要事实："
+)
+DEFAULT_SUMMARIZE_PROMPT_EN = (
+    "Merge and compress the Existing Summary and New Story Segment into a concise recap under 350 words. "
+    "Preserve key events, character stats/injuries, inventory changes, NPC relationships, and unresolved hooks:"
+)
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "schema_version": SCHEMA_VERSION,
@@ -171,13 +180,13 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "onboarding_completed": False,
     "theme": "lamplight-dark",
     "language": "zh-CN",
-    "temperature": 0.68,
-    "repetition_penalty": 1.05,
-    "frequency_penalty": 0.05,
-    "presence_penalty": 0.20,
-    "top_p": 0.90,
+    "temperature": 0.7,
+    "repetition_penalty": 1.0,
+    "frequency_penalty": 0.0,
+    "presence_penalty": 0.0,
+    "top_p": 0.95,
     "top_k": 40,
-    "min_p": 0.06,
+    "min_p": 0.05,
     "max_tokens": 8192,
     "context_mode": "tokens",
     "context": 96,
@@ -187,6 +196,9 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "worldbook_scan_depth": 5,
     "thinking_budget": 1024,
     "auto_summarize": True,
+    "auto_summarize_ratio": 0.75,
+    "summarize_prompt": "",
+    "auto_optimize_game_cards": True,
     "kv_cache_mode": "stable_chunked",
     "active_project_id": "proj_fast_trpg",
     "erotic_level": 0,
@@ -295,6 +307,63 @@ DEFAULT_UI_MODULES: List[Dict[str, Any]] = [
     if m["id"] in ("mod_story", "mod_stats", "mod_equip", "mod_inv", "mod_npc", "mod_choices")
 ]
 
+DEFAULT_UI_MODULES_EN: List[Dict[str, Any]] = [
+    {
+        "id": "mod_story",
+        "key": "Narrative Prose",
+        "type": "story_narrative",
+        "enabled": True,
+        "fields": "Second-person ('you') cinematic immersive prose, naturally paragraphed by scene and dialogue",
+        "desc": "Focus on light, sound, motion, and micro-expressions; never make choices on the player's behalf.",
+        "v": 2,
+    },
+    {
+        "id": "mod_stats",
+        "key": "Character Status",
+        "type": "progress_stats",
+        "enabled": True,
+        "fields": "HP: 100/100\nSanity: 80/100\nWealth: Setting-appropriate\nCondition: Normal",
+        "desc": "Sync protagonist health, sanity, currency, and active conditions.",
+        "v": 2,
+    },
+    {
+        "id": "mod_equip",
+        "key": "Equipment",
+        "type": "equipment_slots",
+        "enabled": True,
+        "fields": "Main Hand: Setting-appropriate weapon or tool\nOff Hand: None\nArmor: Setting-appropriate gear\nTrinket: Personal keepsake",
+        "desc": "Track equipped gear and update when worn, removed, or damaged.",
+        "v": 2,
+    },
+    {
+        "id": "mod_inv",
+        "key": "Inventory",
+        "type": "inventory_grid",
+        "enabled": True,
+        "fields": "Emergency Rations(Restore stamina)x2\nLight Source(Period-fitting)x1\nKey Clue(Origin note)x1",
+        "desc": "Format as Item(note)xQty; mark x0 when depleted and remove.",
+        "v": 2,
+    },
+    {
+        "id": "mod_npc",
+        "key": "NPC Relations",
+        "type": "npc_affinity",
+        "enabled": True,
+        "fields": "Character: Key NPC\nAffinity: 50/100\nStance: Guarded\nAction: Current behavior",
+        "desc": "Track present and known NPCs' affinity, stance, and current actions.",
+        "v": 2,
+    },
+    {
+        "id": "mod_choices",
+        "key": "Action Options",
+        "type": "action_choices",
+        "enabled": True,
+        "fields": "1. Cautious investigation or negotiation\n2. High-risk tactical gamble [🎲Skill Check]\n3. Leverage environment or items\n4. Unconventional wildcard move",
+        "desc": "Output exactly one 'What do you do?' and 1.~4. distinct action options at the end.",
+        "v": 2,
+    },
+]
+
 STATUS_SUBMODULE_TYPES = {
     "progress_stats",
     "equipment_slots",
@@ -322,6 +391,20 @@ DEFAULT_GLOBAL_SYSTEM_PROTOCOL_PROMPT = (
     "5. 【行动选项】：\n"
     "   - 仅在文末输出唯一一次「你打算怎么做？」及 `1.` ~ `4.` 差异化行动选项，写完第 4 项立即停止。"
 )
+DEFAULT_GLOBAL_SYSTEM_PROTOCOL_PROMPT_EN = (
+    "[System Protocol · TRPG Engine Rules]:\n"
+    "1. [Key Checks & Fail-Forward]:\n"
+    "   - Routine talk or movement requires no check; only mark pivotal moments (combat, stealth, lockpicking, deception) with `[🎲Skill Check]` on the option.\n"
+    "   - Respect system dice results strictly; failure never stalls the story—advance with costs or escalating threats.\n\n"
+    "2. [Brief Planning (`<think>...</think>`)]:\n"
+    "   - If enabled, keep internal planning concise (100-250 words) for pacing, NPC agency, and state deltas, then close `</think>` promptly.\n\n"
+    "3. [Narrative Prose]:\n"
+    "   - Output immersive second-person ('you') prose directly; never write fake section headers or act on the player's behalf.\n\n"
+    "4. [Deterministic State Patch (`<state_patch>`) / Legacy `<status>`]:\n"
+    "   - Prefer lightweight `<state_patch>{...}</state_patch>` JSON deltas for HP, gear, inventory, NPCs, quests, and clocks.\n\n"
+    "5. [Action Choices]:\n"
+    "   - Output exactly one 'What do you do?' block with numbered options `1.` to `4.` at the end, then stop immediately."
+)
 DEFAULT_STATUS_PANEL_PROMPT = DEFAULT_GLOBAL_SYSTEM_PROTOCOL_PROMPT
 
 DEFAULT_FAST_TRPG_SYSTEM_PROMPT = (
@@ -344,6 +427,27 @@ DEFAULT_FAST_TRPG_SYSTEM_PROMPT = (
     "     2. ……\n"
     "     3. ……\n"
     "     4. ……"
+)
+DEFAULT_FAST_TRPG_SYSTEM_PROMPT_EN = (
+    "[Worldview & Setting]\n"
+    "(Leave open—adapt dynamically to the player's opening prompt or character card.)\n\n"
+    "[Quick TRPG Director Rules]\n"
+    "1. Write immersive second-person ('you') prose with vivid lighting, sound, motion, and micro-expressions; never speak or decide for the player.\n"
+    "2. Active Pacing & Real Stakes: Advance at least one concrete plot beat per turn. Hostile forces act independently and decisively—mistakes or exposure trigger immediate pressure or escalation.\n"
+    "3. Key Checks: Mark only high-stakes combat, stealth, lockpicking, or deception choices with `[🎲Check]`; failures advance via costs.\n"
+    "4. Output Structure:\n"
+    "   - Prose: 400-800 words of direct narrative prose (no headers);\n"
+    "   - Memory Anchor (<150 words):\n"
+    "     <memory>\n"
+    "     [Long-Term]: Irreversible milestones, key NPC bonds/secrets, vital items\n"
+    "     [Short-Term]: Current time/location, physical/gear state, present NPCs & immediate threats\n"
+    "     </memory>\n"
+    "   - End with exactly one prompt block:\n"
+    "     What do you do?\n"
+    "     1. ...\n"
+    "     2. ...\n"
+    "     3. ...\n"
+    "     4. ..."
 )
 
 _STANDARD_MOD_BY_ID = {m["id"]: m for m in STANDARD_UI_MODULES}
@@ -405,7 +509,7 @@ def normalize_ui_modules(raw_mods: Any) -> List[Dict[str, Any]]:
     return result
 
 
-def build_ui_modules_spec_block(project_data: Dict[str, Any]) -> str:
+def build_ui_modules_spec_block(project_data: Dict[str, Any], lang: str = "zh-CN") -> str:
     if not isinstance(project_data, dict):
         return ""
     if project_data.get("status_panel_enabled", True) is False:
@@ -413,6 +517,7 @@ def build_ui_modules_spec_block(project_data: Dict[str, Any]) -> str:
     mods_list = normalize_ui_modules(project_data.get("ui_modules"))
     if not mods_list:
         return ""
+    is_en = str(lang or "").lower().startswith("en")
     blocks: List[str] = []
     enabled_idx = 0
     for mod in mods_list:
@@ -425,19 +530,34 @@ def build_ui_modules_spec_block(project_data: Dict[str, Any]) -> str:
         if not k:
             continue
         enabled_idx += 1
-        if m_type == "story_narrative":
-            fl, dl = "正文格式", "正文栏提示词"
-        elif m_type == "thinking_fold":
-            fl, dl = "思考格式", "思考栏提示词"
-        elif m_type == "action_choices":
-            fl, dl = "选项格式", "选项栏提示词"
+        if is_en:
+            if m_type == "story_narrative":
+                fl, dl = "Prose Format", "Prose Guide"
+            elif m_type == "thinking_fold":
+                fl, dl = "Thinking Format", "Thinking Guide"
+            elif m_type == "action_choices":
+                fl, dl = "Options Format", "Options Guide"
+            else:
+                fl, dl = "Format Reference", "Module Guide"
+            blocks.append(
+                f"[#{enabled_idx} {k}]\n"
+                f"{fl}:\n{str(mod.get('fields') or '')}\n"
+                f"{dl}:\n{str(mod.get('desc') or '')}"
+            )
         else:
-            fl, dl = "格式参考", "功能栏提示词"
-        blocks.append(
-            f"【#{enabled_idx} {k}】\n"
-            f"{fl}：\n{str(mod.get('fields') or '')}\n"
-            f"{dl}：\n{str(mod.get('desc') or '')}"
-        )
+            if m_type == "story_narrative":
+                fl, dl = "正文格式", "正文栏提示词"
+            elif m_type == "thinking_fold":
+                fl, dl = "思考格式", "思考栏提示词"
+            elif m_type == "action_choices":
+                fl, dl = "选项格式", "选项栏提示词"
+            else:
+                fl, dl = "格式参考", "功能栏提示词"
+            blocks.append(
+                f"【#{enabled_idx} {k}】\n"
+                f"{fl}：\n{str(mod.get('fields') or '')}\n"
+                f"{dl}：\n{str(mod.get('desc') or '')}"
+            )
     return "\n\n".join(blocks)
 
 
@@ -478,7 +598,7 @@ def is_free_chat_project(project_data: Dict[str, Any]) -> bool:
         return False
     if str(project_data.get("id") or "").strip() == "proj_free_chat":
         return True
-    return str(project_data.get("category") or "").strip() in ("自由对话", "聊天")
+    return str(project_data.get("category") or "").strip().lower() in ("自由对话", "聊天", "chat", "free chat")
 
 
 def is_simple_trpg_project(project_data: Dict[str, Any]) -> bool:
@@ -490,7 +610,7 @@ def is_simple_trpg_project(project_data: Dict[str, Any]) -> bool:
         return True
     return str(project_data.get("id") or "").strip() == "proj_fast_trpg" or str(
         project_data.get("category") or ""
-    ).strip() in ("极速跑团", "简单跑团")
+    ).strip().lower() in ("极速跑团", "简单跑团", "quick trpg", "simple trpg")
 
 
 def normalize_worldbook_item(raw_item: Any, idx: int = 0) -> Optional[Dict[str, Any]]:
@@ -625,7 +745,10 @@ def normalize_project_schema(
         existing.get("completion_params") if isinstance(existing.get("completion_params"), dict) else {}
     )
     comp = {**comp_defaults, **raw_comp}
-    max_turns = max(1, safe_int(payload.get("max_context_turns", existing.get("max_context_turns", comp.get("context", 96))), 96))
+    if "context" in raw_comp and payload.get("max_context_turns") == existing.get("max_context_turns"):
+        max_turns = max(1, safe_int(raw_comp.get("context"), 96))
+    else:
+        max_turns = max(1, safe_int(payload.get("max_context_turns", existing.get("max_context_turns", comp.get("context", 96))), 96))
     comp["context"] = max_turns
     comp["max_context_k"] = max(4, safe_int(comp.get("max_context_k"), 96))
     comp["keep_recent_messages"] = max(2, safe_int(comp.get("keep_recent_messages"), 6))
@@ -687,14 +810,14 @@ def normalize_project_schema(
     }
 
     category = str(payload.get("category", existing.get("category", "跑团")) or "跑团").strip()
-    is_free = project_id == "proj_free_chat" or category in ("自由对话", "聊天")
+    is_free = project_id == "proj_free_chat" or category.lower() in ("自由对话", "聊天", "chat", "free chat")
     resolved_simple_mode = bool(
         payload["simple_mode"]
         if ("simple_mode" in payload and payload["simple_mode"] is not None)
         else (
             existing["simple_mode"]
             if ("simple_mode" in existing and existing["simple_mode"] is not None)
-            else (project_id == "proj_fast_trpg" or category in ("极速跑团", "简单跑团"))
+            else (project_id == "proj_fast_trpg" or category.lower() in ("极速跑团", "简单跑团", "quick trpg", "simple trpg"))
         )
     ) and not is_free
 
@@ -716,17 +839,83 @@ def normalize_project_schema(
     )
 
     icon_val = str(payload.get("icon") or payload.get("avatar") or existing.get("icon") or existing.get("avatar") or "")
+    auto_opt_mode = str(payload.get("auto_optimize_history", existing.get("auto_optimize_history", "inherit")) or "inherit").strip().lower()
+    if auto_opt_mode not in ("inherit", "on", "off"):
+        auto_opt_mode = "inherit"
+
+    from backend.trpg.formula_engine import (
+        build_swat2_rule_engine,
+        empty_rule_engine,
+        is_legacy_swat2_project,
+        normalize_rule_engine,
+    )
+    from backend.trpg.setup_deck import (
+        build_swat2_setup_deck,
+        empty_setup_deck,
+        normalize_setup_deck,
+    )
+
+    guided_meta = dict(payload.get("guided_meta") or existing.get("guided_meta") or {})
+    name_val = str(payload.get("name", existing.get("name", "未命名剧本")) or "未命名剧本")
+    is_legacy_swat2 = is_legacy_swat2_project({"id": project_id, "name": name_val, "guided_meta": guided_meta})
+    raw_rule_engine = (
+        payload.get("rule_engine")
+        if isinstance(payload.get("rule_engine"), dict)
+        else (existing.get("rule_engine") if isinstance(existing.get("rule_engine"), dict) else None)
+    )
+    if isinstance(raw_rule_engine, dict) and "enabled" in raw_rule_engine:
+        norm_rule_engine = normalize_rule_engine(raw_rule_engine)
+    elif is_legacy_swat2:
+        norm_rule_engine = build_swat2_rule_engine()
+    else:
+        norm_rule_engine = empty_rule_engine()
+
+    raw_setup_deck = (
+        payload.get("setup_deck")
+        if isinstance(payload.get("setup_deck"), dict)
+        else (existing.get("setup_deck") if isinstance(existing.get("setup_deck"), dict) else None)
+    )
+    if isinstance(raw_setup_deck, dict) and "enabled" in raw_setup_deck:
+        norm_setup_deck = normalize_setup_deck(raw_setup_deck)
+    elif guided_meta.get("setup_deck") == "swat2" or project_id == "camp_swat_defeat_2" or is_legacy_swat2:
+        norm_setup_deck = build_swat2_setup_deck()
+    else:
+        norm_setup_deck = empty_setup_deck()
+
+    raw_qr = payload.get("quick_replies") if isinstance(payload.get("quick_replies"), list) else existing.get("quick_replies", [])
+    norm_qr: List[Dict[str, Any]] = []
+    for idx, q in enumerate(raw_qr or []):
+        if isinstance(q, dict):
+            lbl = str(q.get("label") or q.get("title") or q.get("name") or "").strip()
+            cnt = str(q.get("content") if q.get("content") is not None else q.get("message") or lbl).strip()
+            if lbl or cnt:
+                norm_qr.append({
+                    "id": str(q.get("id") or f"qr_{idx+1}"),
+                    "label": lbl or cnt[:16],
+                    "content": cnt or lbl,
+                    "auto_send": bool(q.get("auto_send", True)),
+                })
+        elif isinstance(q, str) and q.strip():
+            s = q.strip()
+            norm_qr.append({"id": f"qr_{idx+1}", "label": s[:16], "content": s, "auto_send": True})
+
+    raw_sum_ratio = payload.get("auto_summarize_ratio", existing.get("auto_summarize_ratio", 0.0))
+    f_ratio = safe_float(raw_sum_ratio, 0.0)
+    if f_ratio > 0.0:
+        f_ratio = max(0.45, min(0.95, f_ratio))
+    else:
+        f_ratio = 0.0
 
     return {
         "schema_version": SCHEMA_VERSION,
         "id": project_id,
-        "name": str(payload.get("name", existing.get("name", "未命名剧本")) or "未命名剧本"),
+        "name": name_val,
         "icon": icon_val,
         "avatar": icon_val,
         "description": str(payload.get("description", existing.get("description", "")) or ""),
         "detailed_description": str(payload.get("detailed_description", existing.get("detailed_description", "")) or ""),
         "custom_css": custom_css_val,
-        "quick_replies": list(payload.get("quick_replies") or existing.get("quick_replies") or []),
+        "quick_replies": norm_qr,
         "author": str(payload.get("author", existing.get("author", "Easy-TRPG")) or "Easy-TRPG"),
         "category": category,
         "card_tier": "simple" if resolved_simple_mode else str(payload.get("card_tier", existing.get("card_tier", "advanced")) or "advanced"),
@@ -761,7 +950,9 @@ def normalize_project_schema(
         "regex_scripts": list(regex_list),
         "regex_replaces": list(regex_list),
         "cg_book": list(payload.get("cg_book", existing.get("cg_book", [])) or []),
-        "guided_meta": dict(payload.get("guided_meta") or existing.get("guided_meta") or {}),
+        "guided_meta": guided_meta,
+        "rule_engine": norm_rule_engine,
+        "setup_deck": norm_setup_deck,
         "memory_palace": list(payload.get("memory_palace", existing.get("memory_palace", [])) or []),
         "memory_type": str(payload.get("memory_type", existing.get("memory_type", "auto_summary")) or "auto_summary"),
         "max_context_turns": max_turns,
@@ -770,23 +961,27 @@ def normalize_project_schema(
         "erotic_level": max(0, min(5, safe_int(payload.get("erotic_level", existing.get("erotic_level", gd.get("erotic_level", 0))), 0))),
         "violence_level": max(0, min(5, safe_int(payload.get("violence_level", existing.get("violence_level", gd.get("violence_level", 0))), 0))),
         "auto_summarize": bool(payload.get("auto_summarize", existing.get("auto_summarize", gd.get("auto_summarize", True)))),
+        "auto_summarize_ratio": f_ratio,
+        "summarize_prompt": str(payload.get("summarize_prompt", existing.get("summarize_prompt", "")) or ""),
+        "auto_optimize_history": auto_opt_mode,
         "use_global_params": bool(payload.get("use_global_params", existing.get("use_global_params", True))),
         "completion_params": comp,
         "appearance": app_cfg,
         "tts_config": tts_cfg,
+        "user_customized": bool(payload.get("user_customized", existing.get("user_customized", False))),
         "created_at": existing.get("created_at", now),
         "updated_at": now,
     }
 
 
 def sanitize_settings_numbers(target: Dict[str, Any]) -> Dict[str, Any]:
-    target["temperature"] = safe_float(target.get("temperature"), 0.68)
-    target["repetition_penalty"] = safe_float(target.get("repetition_penalty"), 1.05)
-    target["frequency_penalty"] = safe_float(target.get("frequency_penalty"), 0.05)
-    target["presence_penalty"] = safe_float(target.get("presence_penalty"), 0.20)
-    target["top_p"] = safe_float(target.get("top_p"), 0.90)
+    target["temperature"] = safe_float(target.get("temperature"), 0.7)
+    target["repetition_penalty"] = safe_float(target.get("repetition_penalty"), 1.0)
+    target["frequency_penalty"] = safe_float(target.get("frequency_penalty"), 0.0)
+    target["presence_penalty"] = safe_float(target.get("presence_penalty"), 0.0)
+    target["top_p"] = safe_float(target.get("top_p"), 0.95)
     target["top_k"] = max(0, safe_int(target.get("top_k"), 40))
-    target["min_p"] = safe_float(target.get("min_p"), 0.06)
+    target["min_p"] = safe_float(target.get("min_p"), 0.05)
     target["max_tokens"] = max(64, safe_int(target.get("max_tokens"), 8192))
     target["context"] = max(1, safe_int(target.get("context", target.get("max_context_turns", 96)), 96))
     target["max_context_turns"] = target["context"]
@@ -794,6 +989,9 @@ def sanitize_settings_numbers(target: Dict[str, Any]) -> Dict[str, Any]:
     target["keep_recent_messages"] = max(2, safe_int(target.get("keep_recent_messages"), 6))
     target["worldbook_scan_depth"] = max(1, safe_int(target.get("worldbook_scan_depth"), 5))
     target["thinking_budget"] = max(0, safe_int(target.get("thinking_budget"), 1024))
+    ratio_val = safe_float(target.get("auto_summarize_ratio"), 0.75)
+    target["auto_summarize_ratio"] = round(max(0.45, min(0.95, ratio_val if ratio_val > 0 else 0.75)), 2)
+    target["summarize_prompt"] = str(target.get("summarize_prompt") or "")
     return target
 
 

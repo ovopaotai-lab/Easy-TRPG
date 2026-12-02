@@ -11,17 +11,18 @@ from backend.storage.db import UserDatabase
 logger = logging.getLogger("easy_trpg.memory")
 
 
-def build_frozen_chapters_block(chapters: List[Dict[str, Any]]) -> str:
+def build_frozen_chapters_block(chapters: List[Dict[str, Any]], lang: str = "zh-CN") -> str:
     """Tier 2: Immutable archived chapter summaries (placed in Layer 0 prefix)."""
     if not chapters:
         return ""
-    lines = ["【已归档章节纪要（不可变长期记忆）】"]
+    is_en = str(lang or "").lower().startswith("en")
+    lines = ["[Archived Chapter Summaries (Immutable Long-Term Memory)]" if is_en else "【已归档章节纪要（不可变长期记忆）】"]
     for ch in chapters:
         num = ch.get("chapter_num", 1)
-        title = ch.get("title") or f"第 {num} 章"
+        title = ch.get("title") or (f"Chapter {num}" if is_en else f"第 {num} 章")
         summ = str(ch.get("summary") or "").strip()
         if summ:
-            lines.append(f"- {title}：{summ}")
+            lines.append(f"- {title}: {summ}" if is_en else f"- {title}：{summ}")
     return "\n".join(lines) if len(lines) > 1 else ""
 
 
@@ -53,11 +54,12 @@ def recall_episodic_snippets(
     return hits
 
 
-def format_episodic_recall_block(snippets: List[Dict[str, Any]]) -> str:
+def format_episodic_recall_block(snippets: List[Dict[str, Any]], lang: str = "zh-CN") -> str:
     if not snippets:
         return ""
-    lines = ["【远期伏笔与历史回忆召回】"]
+    is_en = str(lang or "").lower().startswith("en")
+    lines = ["[Episodic Memory Recall]" if is_en else "【远期伏笔与历史回忆召回】"]
     for s in snippets:
-        role_lbl = "玩家" if s.get("role") == "user" else "剧情"
+        role_lbl = ("Player" if is_en else "玩家") if s.get("role") == "user" else ("Story" if is_en else "剧情")
         lines.append(f"- [{role_lbl}] {s['snippet']}")
     return "\n".join(lines)

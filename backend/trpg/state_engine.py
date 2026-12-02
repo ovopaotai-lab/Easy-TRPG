@@ -287,6 +287,205 @@ def parse_legacy_status_into_state(prev_state: Optional[GameState], ai_text: str
     return st
 
 
+def _extract_details_section(text: str, title: str) -> str:
+    m = re.search(
+        rf"<details[^>]*>\s*<summary>\s*{re.escape(title)}\s*</summary>([\s\S]*?)</details>",
+        text or "",
+        re.IGNORECASE,
+    )
+    return m.group(1).strip() if m else ""
+
+
+def _clean_md_value(raw: str) -> str:
+    s = re.sub(r"<!--[\s\S]*?-->", "", raw or "").strip()
+    s = re.sub(r"</?span[^>]*>", "", s, flags=re.I).strip()
+    s = re.sub(r"^[*_`~\s]+|[*_`~\s]+$", "", s).strip()
+    if not s or (s.startswith("{") and s.endswith("}")):
+        return ""
+    return s
+
+
+def parse_terminal_details_into_state(prev_state: Optional[GameState], ai_text: str) -> Optional[GameState]:
+    """Extract structured GameState from <details><summary>SYSTEM TERMINAL / 主角信息|Protagonist Info / NPC信息|NPC Info / 系统面板|System Panel</summary>."""
+    txt = ai_text or ""
+    if not re.search(r"<summary>\s*(?:系统面板|主角信息|System Panel|Protagonist Info)\s*</summary>", txt, re.IGNORECASE):
+        return None
+
+    st = empty_game_state(prev_state)
+    protag_sec = _extract_details_section(txt, "主角信息") or _extract_details_section(txt, "Protagonist Info")
+    npc_sec = _extract_details_section(txt, "NPC信息") or _extract_details_section(txt, "NPC Info")
+    panel_sec = _extract_details_section(txt, "系统面板") or _extract_details_section(txt, "System Panel")
+
+    # 1. Scene from terminal header { time | location } and panel_sec
+    scene = dict(st.get("scene") or {"time": "", "location": "", "condition": ""})
+    hdr_m = re.search(r"<summary>\s*SYSTEM TERMINAL\s*</summary>\s*([^\n]+)", txt, re.IGNORECASE)
+    if hdr_m:
+        hdr_line = hdr_m.group(1).strip().strip("{}").strip()
+        if "|" in hdr_line:
+            t_part, loc_part = [p.strip() for p in hdr_line.split("|", 1)]
+            if _clean_md_value(t_part):
+                scene["time"] = _clean_md_value(t_part)
+            if _clean_md_value(loc_part):
+                scene["location"] = _clean_md_value(loc_part)
+
+    stage_val = ""
+    restraint_val = ""
+    if panel_sec:
+        m_stage = re.search(r"\*{0,2}(?:当前阶段|Current Phase)[：:]\*{0,2}\s*([^\n]+)", panel_sec, re.IGNORECASE)
+        if m_stage:
+            stage_val = _clean_md_value(m_stage.group(1))
+        m_time = re.search(r"\*{0,2}(?:时间|Time)[：:]\*{0,2}\s*([^\n]+)", panel_sec, re.IGNORECASE)
+        if m_time and _clean_md_value(m_time.group(1)):
+            scene["time"] = _clean_md_value(m_time.group(1))
+        m_rest = re.search(r"\*{0,2}(?:当前暴露/拘束状态|Exposure / Restraint Status)[：:]\*{0,2}\s*([^\n]+)", panel_sec, re.IGNORECASE)
+        if m_rest:
+            restraint_val = _clean_md_value(m_rest.group(1))
+    cond_parts = [p for p in (stage_val, restraint_val) if p]
+    if cond_parts:
+        scene["condition"] = " · ".join(cond_parts)
+    st["scene"] = scene
+
+    # 2. Resources (HP / Corruption / Sanity)
+    res_map: Dict[str, Dict[str, Any]] = {}
+    res_order: List[str] = []
+    for r in st.get("resources") or []:
+        if isinstance(r, dict) and (r.get("key") or r.get("label")):
+            rk = str(r.get("key") or r.get("label"))
+            res_map[rk] = dict(r)
+            res_order.append(rk)
+
+    def _upsert_res(key: str, label: str, cur: int, mx: int) -> None:
+        if key not in res_map:
+            res_order.append(key)
+        res_map[key] = {"key": key, "label": label, "current": cur, "max": mx}
+
+    if protag_sec:
+        m_hp = re.search(r"HP[：:]\*{0,2}\s*(\d+)\s*/\s*(\d+)", protag_sec, re.IGNORECASE)
+        if m_hp:
+            hp_lbl = "HP" if "Protagonist" in txt else "健康值"
+            _upsert_res("hp", hp_lbl, int(m_hp.group(1)), int(m_hp.group(2)))
+
+    if panel_sec:
+        m_corr = re.search(r"(?:恶堕/屈服度|恶堕值?|Corruption(?:\s*/\s*Submission)?)[：:\s]*(\d+)\s*/\s*(\d+)", panel_sec, re.IGNORECASE)
+        if m_corr:
+            c_lbl = "Corruption" if "Corruption" in panel_sec else "恶堕/屈服度"
+            _upsert_res("corruption", c_lbl, int(m_corr.group(1)), int(m_corr.group(2)))
+        m_san = re.search(r"(?:理智/抗性|理智值?|Sanity(?:\s*/\s*Resistance)?)[：:\s]*(\d+)\s*/\s*(\d+)", panel_sec, re.IGNORECASE)
+        if m_san:
+            s_lbl = "Sanity" if "Sanity" in panel_sec else "理智/抗性"
+            _upsert_res("sanity", s_lbl, int(m_san.group(1)), int(m_san.group(2)))
+
+        # Attributes: 力量B / 敏捷B / 智力A / 意志B or STR C / AGI A / INT A / WIL C
+        m_attr = re.search(
+            r"力量\s*([SABCDE][+-]?)\s*/\s*敏捷\s*([SABCDE][+-]?)\s*/\s*智力\s*([SABCDE][+-]?)\s*/\s*意志\s*([SABCDE][+-]?)",
+            panel_sec,
+            re.IGNORECASE,
+        )
+        m_attr_en = re.search(
+            r"STR\s*([SABCDE][+-]?)\s*/\s*AGI\s*([SABCDE][+-]?)\s*/\s*INT\s*([SABCDE][+-]?)\s*/\s*WIL\s*([SABCDE][+-]?)",
+            panel_sec,
+            re.IGNORECASE,
+        )
+        if m_attr:
+            st["attributes"] = {
+                "力量": m_attr.group(1).upper(),
+                "敏捷": m_attr.group(2).upper(),
+                "智力": m_attr.group(3).upper(),
+                "意志": m_attr.group(4).upper(),
+            }
+        elif m_attr_en:
+            st["attributes"] = {
+                "STR": m_attr_en.group(1).upper(),
+                "AGI": m_attr_en.group(2).upper(),
+                "INT": m_attr_en.group(3).upper(),
+                "WIL": m_attr_en.group(4).upper(),
+            }
+
+        # Quests: - [✓] / - [ ] / - [!]
+        quests: List[Dict[str, str]] = []
+        is_en_panel = "Objectives" in panel_sec or "Current Phase" in panel_sec
+        for qm in re.finditer(r"^\s*>?\s*[-*]\s*\[(✓|√|x|X|\s|!)\]\s*(.+)$", panel_sec, re.MULTILINE):
+            mark = qm.group(1).strip()
+            raw_q = re.sub(r"~~", "", qm.group(2)).strip()
+            raw_q = re.sub(r"^\*{0,2}(?:【可接取/新触发】|\[Triggered\])\*{0,2}\s*", "", raw_q, flags=re.IGNORECASE).strip()
+            clean_q = _clean_md_value(raw_q)
+            if not clean_q:
+                continue
+            if is_en_panel:
+                status = "Done" if mark in ("✓", "√", "x", "X") else ("Urgent" if mark == "!" else "Active")
+            else:
+                status = "已完成" if mark in ("✓", "√", "x", "X") else ("可接取" if mark == "!" else "进行中")
+            quests.append({"title": clean_q, "status": status, "progress": status})
+        if quests:
+            st["quests"] = quests
+
+    if res_order:
+        st["resources"] = [res_map[k] for k in res_order]
+
+    # 3. Equipment & Inventory from 主角信息 / Protagonist Info
+    if protag_sec:
+        equip: Dict[str, Any] = {}
+        slots = (
+            "主武器", "副武器", "头部", "面部", "上身", "下身", "身体", "内衣", "手部", "脚部", "其他",
+            "Primary Weapon", "Secondary Weapon", "Head", "Face", "Upper Body", "Lower Body", "Armor", "Underwear", "Hands", "Boots", "Accessories",
+        )
+        for slot in slots:
+            em = re.search(rf"^\s*\*\*{re.escape(slot)}[：:]\*\*\s*(.+)$", protag_sec, re.MULTILINE | re.IGNORECASE)
+            if em:
+                val = _clean_md_value(em.group(1))
+                if val and val not in ("无", "暂无", "空", "None", "N/A", "-"):
+                    equip[slot] = {"name": val, "desc": ""}
+        if equip:
+            st["equipment"] = equip
+
+        im = re.search(r"^\s*\*\*(?:随身物品|Carried Items)[：:]\*\*\s*(.+)$", protag_sec, re.MULTILINE | re.IGNORECASE)
+        if im:
+            inv_raw = _clean_md_value(im.group(1))
+            if inv_raw and inv_raw not in ("无", "暂无", "空", "None", "N/A", "-"):
+                items = [x.strip() for x in re.split(r"[、,，;；]+", inv_raw) if x.strip()]
+                parsed_inv: List[Dict[str, Any]] = []
+                for it in items:
+                    qm = re.match(r"^(.+?)\s*[x×]\s*(\d+)$", it, re.I)
+                    if qm:
+                        parsed_inv.append({"name": qm.group(1).strip(), "qty": int(qm.group(2)), "desc": ""})
+                    else:
+                        parsed_inv.append({"name": it, "qty": 1, "desc": ""})
+                if parsed_inv:
+                    st["inventory"] = parsed_inv
+
+    # 4. NPCs from NPC信息 / NPC Info
+    if npc_sec:
+        clean_npc_sec = re.sub(r"<!--[\s\S]*?-->", "", npc_sec).strip()
+        blocks = [b.strip() for b in re.split(r"\n\s*-{3,}\s*\n", clean_npc_sec) if b.strip()]
+        npcs: List[Dict[str, Any]] = []
+        for blk in blocks:
+            nm_m = re.search(r"\*{0,2}(?:姓名|Name)[：:]\*{0,2}\s*([^\n]+)", blk, re.IGNORECASE)
+            if not nm_m:
+                continue
+            name = _clean_md_value(nm_m.group(1))
+            if not name:
+                continue
+            id_m = re.search(r"\*{0,2}(?:身份|Affiliation)[：:]\*{0,2}\s*([^\n]+)", blk, re.IGNORECASE)
+            rel_m = re.search(r"\*{0,2}(?:关系概述|Relation)[：:]\*{0,2}\s*([^\n]+)", blk, re.IGNORECASE)
+            st_m = re.search(r"\*{0,2}(?:状态|Condition)[：:]\*{0,2}\s*([^\n]+)", blk, re.IGNORECASE)
+            hp_m = re.search(r"HP[：:]\*{0,2}\s*([^\n]+)", blk, re.IGNORECASE)
+            relation = _clean_md_value(rel_m.group(1)) if rel_m else (_clean_md_value(id_m.group(1)) if id_m else "Present")
+            status_parts = [_clean_md_value(st_m.group(1)) if st_m else "", f"HP {_clean_md_value(hp_m.group(1))}" if hp_m and _clean_md_value(hp_m.group(1)) else ""]
+            npcs.append(
+                {
+                    "name": name,
+                    "affinity": 20 if any(k in relation.lower() for k in ("敌", "反派", "劫匪", "头目", "hostile", "enemy", "villain", "boss")) else 50,
+                    "relation": relation or "Unknown",
+                    "status": " · ".join(p for p in status_parts if p),
+                    "mood": "",
+                }
+            )
+        if npcs:
+            st["npcs"] = npcs
+
+    return st
+
+
 def apply_ai_output_to_state(prev_state: Optional[GameState], ai_text: str) -> Tuple[GameState, Optional[Dict[str, Any]]]:
     patch = extract_state_patch_json(ai_text)
     if patch is not None:
@@ -294,38 +493,44 @@ def apply_ai_output_to_state(prev_state: Optional[GameState], ai_text: str) -> T
     legacy = parse_legacy_status_into_state(prev_state, ai_text)
     if legacy is not None:
         return legacy, None
+    terminal = parse_terminal_details_into_state(prev_state, ai_text)
+    if terminal is not None:
+        return terminal, None
     return empty_game_state(prev_state), None
 
 
-def format_compact_state_for_prompt(state: Optional[GameState]) -> str:
+def format_compact_state_for_prompt(state: Optional[GameState], lang: str = "zh-CN") -> str:
     if not state:
         return ""
+    is_en = str(lang or "").lower().startswith("en")
     lines: List[str] = []
     res = [f"{r.get('label', r.get('key'))}: {r.get('current')}/{r.get('max')}" for r in (state.get("resources") or []) if isinstance(r, dict)]
     if res:
-        lines.append("数值: " + " | ".join(res))
+        lines.append(("Resources: " if is_en else "数值: ") + " | ".join(res))
     attrs = state.get("attributes") or {}
     if attrs:
-        lines.append("属性: " + " | ".join(f"{k}={v}" for k, v in list(attrs.items())[:8]))
+        lines.append(("Attributes: " if is_en else "属性: ") + " | ".join(f"{k}={v}" for k, v in list(attrs.items())[:8]))
     clocks = [f"{c.get('name')} {c.get('current')}/{c.get('max')}" for c in (state.get("clocks") or []) if isinstance(c, dict)]
     if clocks:
-        lines.append("进度时钟: " + " | ".join(clocks))
+        lines.append(("Clocks: " if is_en else "进度时钟: ") + " | ".join(clocks))
     equip = state.get("equipment") or {}
     if equip:
         eq_s = ", ".join(f"{k}:{(v.get('name') if isinstance(v, dict) else v)}" for k, v in equip.items())
-        lines.append("装备: " + eq_s)
+        lines.append(("Equipment: " if is_en else "装备: ") + eq_s)
     inv = state.get("inventory") or []
     if inv:
         inv_s = ", ".join(f"{it.get('name')}x{it.get('qty', 1)}" for it in inv if isinstance(it, dict))
-        lines.append("物品: " + inv_s)
+        lines.append(("Inventory: " if is_en else "物品: ") + inv_s)
     npcs = state.get("npcs") or []
     if npcs:
-        npc_s = "; ".join(f"{n.get('name')}({n.get('relation', '')}, 好感{n.get('affinity', 50)})" for n in npcs[:6] if isinstance(n, dict))
-        lines.append("关系: " + npc_s)
+        aff_lbl = "Affinity " if is_en else "好感"
+        npc_s = "; ".join(f"{n.get('name')}({n.get('relation', '')}, {aff_lbl}{n.get('affinity', 50)})" for n in npcs[:6] if isinstance(n, dict))
+        lines.append(("NPCs: " if is_en else "关系: ") + npc_s)
     scene = state.get("scene") or {}
     sc_parts = [str(scene.get(k) or "") for k in ("time", "location", "condition") if scene.get(k)]
     if sc_parts:
-        lines.append("现场: " + " / ".join(sc_parts))
+        lines.append(("Scene: " if is_en else "现场: ") + " / ".join(sc_parts))
     if not lines:
         return ""
-    return "【当前确定性状态快照（由引擎维护）】\n" + "\n".join(lines)
+    hdr = "[Current Deterministic State Snapshot (Engine-Managed)]" if is_en else "【当前确定性状态快照（由引擎维护）】"
+    return f"{hdr}\n" + "\n".join(lines)

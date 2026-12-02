@@ -37,10 +37,13 @@ export function EngineView() {
     remoteModels,
     favoriteModels,
     providerPresets,
+    experienceMode,
+    lang,
     saveSettingsPatch,
     refreshModels,
     notify,
   } = useAppStore();
+  const isEn = lang === "en-US";
 
   const [subTab, setSubTab] = useState<"all" | "api" | "local">("all");
   const [catalog, setCatalog] = useState<HFPresetItem[]>([]);
@@ -251,9 +254,9 @@ export function EngineView() {
           <div className="flex flex-wrap gap-1.5">
             {(
               [
-                ["all", "全部"],
-                ["api", `在线 API (${remoteModels.length})`],
-                ["local", `本地模型 (${detected.length})`],
+                ["all", isEn ? "All" : "全部"],
+                ["api", isEn ? `Online API (${remoteModels.length})` : `在线 API (${remoteModels.length})`],
+                ["local", isEn ? `Local (${detected.length})` : `本地模型 (${detected.length})`],
               ] as Array<[typeof subTab, string]>
             ).map(([k, lbl]) => (
               <button
@@ -273,90 +276,96 @@ export function EngineView() {
           </div>
 
           <div className="text-xs truncate max-w-full sm:max-w-xs" style={{ color: "var(--text-secondary)" }}>
-            当前选用：
+            {isEn ? "Active:" : "当前选用："}
             <span className="font-medium ml-1" style={{ color: "var(--accent)" }}>
-              {settings?.model || "未选择"}
+              {settings?.model || (isEn ? "None" : "未选择")}
             </span>
           </div>
         </div>
 
         {/* Hardware & Preflight Summary Bar */}
-        <div className="rounded-2xl border px-3.5 sm:px-5 py-3 sm:py-3.5 space-y-3" style={{ borderColor: "var(--border-subtle)", background: "var(--bg-panel)" }}>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Cpu className="h-4.5 w-4.5 shrink-0" style={{ color: "var(--accent)" }} />
-              <div className="min-w-0">
-                <div className="text-xs font-semibold truncate">{hardware?.gpu_name || "硬件探测中..."}</div>
-                <div className="text-[11px] truncate" style={{ color: "var(--text-secondary)" }}>
-                  {hardware
-                    ? `${hardware.ram_total_gib}G 内存 · 显存 ${Math.round(hardware.vram_total_mib / 1024)}G · 磁盘余 ${hardware.free_disk_gb}G`
-                    : ""}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <button
-                type="button"
-                onClick={async () => {
-                  const next = settings?.low_spec_mode === "on" ? "auto" : "on";
-                  await saveSettingsPatch({ low_spec_mode: next });
-                  notify(next === "on" ? "已强制开启低配安全模式" : "已恢复自动适配");
-                }}
-                className="rounded-lg border px-2.5 py-1"
-                style={{
-                  borderColor: settings?.low_spec_mode === "on" ? "var(--accent)" : "var(--border-subtle)",
-                  background: settings?.low_spec_mode === "on" ? "var(--accent-soft)" : "transparent",
-                }}
-              >
-                低配模式：{settings?.low_spec_mode === "on" ? "开" : "自动"}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  loadStatus();
-                  setShowPreflightDetails((v) => !v);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1"
-                style={{ borderColor: "var(--border-strong)" }}
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                环境自检
-                {preflightExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-              </button>
-              <button
-                type="button"
-                onClick={handleUnloadVram}
-                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1"
-                style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                释放显存
-              </button>
-            </div>
-          </div>
-
-          {preflightExpanded && (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 pt-1">
-              {preflight.map((ck) => (
-                <div
-                  key={ck.id}
-                  className="flex items-start gap-2 rounded-xl border px-3 py-2 text-xs"
-                  style={{ borderColor: "var(--border-subtle)", background: "var(--bg-input)" }}
-                >
-                  <CheckCircle2
-                    className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                    style={{ color: ck.ok ? "var(--success)" : "var(--warn)" }}
-                  />
-                  <div>
-                    <div className="font-medium">{ck.name}</div>
-                    <div style={{ color: "var(--text-secondary)" }}>{ck.detail}</div>
+        {(experienceMode === "pro" || hasHardwareWarn) && (
+          <div className="rounded-2xl border px-3.5 sm:px-5 py-3 sm:py-3.5 space-y-3" style={{ borderColor: "var(--border-subtle)", background: "var(--bg-panel)" }}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Cpu className="h-4.5 w-4.5 shrink-0" style={{ color: "var(--accent)" }} />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold truncate">{hardware?.gpu_name || (isEn ? "Detecting hardware..." : "硬件探测中...")}</div>
+                  <div className="text-[11px] truncate" style={{ color: "var(--text-secondary)" }}>
+                    {hardware
+                      ? isEn
+                        ? `${hardware.ram_total_gib}G RAM · ${Math.round(hardware.vram_total_mib / 1024)}G VRAM · ${hardware.free_disk_gb}G Disk Free`
+                        : `${hardware.ram_total_gib}G 内存 · 显存 ${Math.round(hardware.vram_total_mib / 1024)}G · 磁盘余 ${hardware.free_disk_gb}G`
+                      : ""}
                   </div>
                 </div>
-              ))}
+              </div>
+
+              {experienceMode === "pro" && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const next = settings?.low_spec_mode === "on" ? "auto" : "on";
+                      await saveSettingsPatch({ low_spec_mode: next });
+                      notify(next === "on" ? (isEn ? "Low-Spec Mode forced ON" : "已强制开启低配安全模式") : isEn ? "Restored Auto Mode" : "已恢复自动适配");
+                    }}
+                    className="rounded-lg border px-2.5 py-1"
+                    style={{
+                      borderColor: settings?.low_spec_mode === "on" ? "var(--accent)" : "var(--border-subtle)",
+                      background: settings?.low_spec_mode === "on" ? "var(--accent-soft)" : "transparent",
+                    }}
+                  >
+                    {isEn ? "Low-Spec:" : "低配模式："}{settings?.low_spec_mode === "on" ? (isEn ? "On" : "开") : isEn ? "Auto" : "自动"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      loadStatus();
+                      setShowPreflightDetails((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1"
+                    style={{ borderColor: "var(--border-strong)" }}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    {isEn ? "Preflight" : "环境自检"}
+                    {preflightExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleUnloadVram}
+                    className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1"
+                    style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {isEn ? "Free VRAM" : "释放显存"}
+                  </button>
+                </div>
+              )}
             </div>
-          )}
-        </div>
+
+            {preflightExpanded && (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 pt-1">
+                {preflight.map((ck) => (
+                  <div
+                    key={ck.id}
+                    className="flex items-start gap-2 rounded-xl border px-3 py-2 text-xs"
+                    style={{ borderColor: "var(--border-subtle)", background: "var(--bg-input)" }}
+                  >
+                    <CheckCircle2
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                      style={{ color: ck.ok ? "var(--success)" : "var(--warn)" }}
+                    />
+                    <div>
+                      <div className="font-medium">{ck.name}</div>
+                      <div style={{ color: "var(--text-secondary)" }}>{ck.detail}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Online API Models Section */}
         {showApiSection && (
@@ -364,7 +373,7 @@ export function EngineView() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <Globe className="h-4 w-4 shrink-0" style={{ color: "var(--accent)" }} />
-                <span className="text-sm font-semibold">在线 API 模型 ({orderedRemoteModels.length})</span>
+                <span className="text-sm font-semibold">{isEn ? `Online API Models (${orderedRemoteModels.length})` : `在线 API 模型 (${orderedRemoteModels.length})`}</span>
                 <span
                   className="rounded px-2 py-0.5 text-[10px] truncate max-w-[140px] sm:max-w-[200px]"
                   style={{ background: "var(--bg-elevated)", color: "var(--text-muted)" }}
@@ -381,7 +390,7 @@ export function EngineView() {
                     setRefreshingApi(true);
                     try {
                       await refreshModels();
-                      notify("已刷新在线模型列表");
+                      notify(isEn ? "Model list refreshed" : "已刷新在线模型列表");
                     } finally {
                       setRefreshingApi(false);
                     }
@@ -390,7 +399,7 @@ export function EngineView() {
                   style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
                 >
                   <RefreshCw className={`h-3 w-3 ${refreshingApi ? "animate-spin" : ""}`} />
-                  刷新
+                  {isEn ? "Refresh" : "刷新"}
                 </button>
                 <button
                   type="button"
@@ -403,7 +412,7 @@ export function EngineView() {
                   }}
                 >
                   <Settings2 className="h-3 w-3" />
-                  {showApiConfig ? "收起配置" : "配置 API"}
+                  {showApiConfig ? (isEn ? "Hide API" : "收起配置") : isEn ? "Configure API" : "配置 API"}
                 </button>
               </div>
             </div>
@@ -430,50 +439,72 @@ export function EngineView() {
                     </button>
                   ))}
                 </div>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  <select
-                    value={protocol}
-                    onChange={(e) => setProtocol(e.target.value)}
-                    className="rounded-lg border px-2.5 py-1.5 outline-none"
-                    style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
-                  >
-                    <option value="auto">自动识别 (auto)</option>
-                    <option value="openai">OpenAI / DeepSeek / 中转</option>
-                    <option value="claude">Claude 原生 (/v1/messages)</option>
-                    <option value="gemini">Gemini 原生 (BLOCK_NONE)</option>
-                    <option value="ollama">Ollama (11434)</option>
-                  </select>
-                  <input
-                    value={baseUrl}
-                    onChange={(e) => setBaseUrl(e.target.value)}
-                    placeholder="API Base URL（如 https://api.deepseek.com/v1）"
-                    className="rounded-lg border px-2.5 py-1.5 outline-none sm:col-span-2"
-                    style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
-                  />
-                </div>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 items-center">
-                  <input
-                    type="password"
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    placeholder="API Key（保留 **** 表示维持当前密钥）"
-                    className="rounded-lg border px-2.5 py-1.5 outline-none sm:col-span-2"
-                    style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
-                  />
-                  <div className="flex items-center gap-2">
+                {experienceMode === "pro" ? (
+                  <>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <select
+                        value={protocol}
+                        onChange={(e) => setProtocol(e.target.value)}
+                        className="rounded-lg border px-2.5 py-1.5 outline-none"
+                        style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
+                      >
+                        <option value="auto">自动识别 (auto)</option>
+                        <option value="openai">OpenAI / DeepSeek / 中转</option>
+                        <option value="claude">Claude 原生 (/v1/messages)</option>
+                        <option value="gemini">Gemini 原生 (BLOCK_NONE)</option>
+                        <option value="ollama">Ollama (11434)</option>
+                      </select>
+                      <input
+                        value={baseUrl}
+                        onChange={(e) => setBaseUrl(e.target.value)}
+                        placeholder="API Base URL（如 https://api.deepseek.com/v1）"
+                        className="rounded-lg border px-2.5 py-1.5 outline-none sm:col-span-2"
+                        style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 items-center">
+                      <input
+                        type="password"
+                        value={apiKey}
+                        onChange={(e) => setApiKey(e.target.value)}
+                        placeholder="API Key（保留 **** 表示维持当前密钥）"
+                        className="rounded-lg border px-2.5 py-1.5 outline-none sm:col-span-2"
+                        style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
+                      />
+                      <div className="flex items-center gap-2">
+                        <input
+                          value={proxy}
+                          onChange={(e) => setProxy(e.target.value)}
+                          placeholder="代理（可选）"
+                          className="flex-1 min-w-0 rounded-lg border px-2.5 py-1.5 outline-none"
+                          style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
+                        />
+                        <label className="inline-flex shrink-0 items-center gap-1" style={{ color: "var(--text-secondary)" }}>
+                          <input type="checkbox" checked={useProxy} onChange={(e) => setUseProxy(e.target.checked)} />
+                          代理
+                        </label>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     <input
-                      value={proxy}
-                      onChange={(e) => setProxy(e.target.value)}
-                      placeholder="代理（可选）"
-                      className="flex-1 min-w-0 rounded-lg border px-2.5 py-1.5 outline-none"
+                      value={baseUrl}
+                      onChange={(e) => setBaseUrl(e.target.value)}
+                      placeholder="API Base URL（如 https://api.deepseek.com/v1）"
+                      className="rounded-lg border px-2.5 py-1.5 outline-none"
                       style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
                     />
-                    <label className="inline-flex shrink-0 items-center gap-1" style={{ color: "var(--text-secondary)" }}>
-                      <input type="checkbox" checked={useProxy} onChange={(e) => setUseProxy(e.target.checked)} />
-                      代理
-                    </label>
+                    <input
+                      type="password"
+                      value={apiKey}
+                      onChange={(e) => setApiKey(e.target.value)}
+                      placeholder="API Key（保留 **** 表示维持当前密钥）"
+                      className="rounded-lg border px-2.5 py-1.5 outline-none"
+                      style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
+                    />
                   </div>
-                </div>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span style={{ color: "var(--text-secondary)" }}>{apiTestMsg}</span>
                   <div className="flex items-center gap-2">
@@ -504,56 +535,62 @@ export function EngineView() {
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <div className="relative flex-1 min-w-[140px]">
                 <Search className="absolute left-2.5 top-2 h-3.5 w-3.5" style={{ color: "var(--text-muted)" }} />
-                <input
-                  value={apiSearch}
-                  onChange={(e) => setApiSearch(e.target.value)}
-                  placeholder="搜索 API 模型名..."
-                  className="w-full rounded-lg border pl-8 pr-3 py-1.5 outline-none"
-                  style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => setApiOnlyFav((v) => !v)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5"
-                style={{
-                  borderColor: apiOnlyFav ? "var(--accent)" : "var(--border-subtle)",
-                  background: apiOnlyFav ? "var(--accent-soft)" : "var(--bg-input)",
-                  color: apiOnlyFav ? "var(--accent)" : "var(--text-secondary)",
-                }}
-              >
-                <Star className="h-3.5 w-3.5" />
-                仅收藏 ({favoriteModels.length})
-              </button>
-              <div className="flex w-full sm:w-auto items-center gap-1">
-                <input
-                  value={customModelInput}
-                  onChange={(e) => setCustomModelInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") handleAddCustomModel();
-                  }}
-                  placeholder="手动添加模型 ID"
-                  className="flex-1 min-w-0 sm:w-36 rounded-lg border px-2.5 py-1.5 outline-none"
-                  style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
-                />
+                  <input
+                    value={apiSearch}
+                    onChange={(e) => setApiSearch(e.target.value)}
+                    placeholder={isEn ? "Search API models..." : "搜索 API 模型名..."}
+                    className="w-full rounded-lg border pl-8 pr-3 py-1.5 outline-none"
+                    style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
+                  />
+                </div>
                 <button
                   type="button"
-                  onClick={handleAddCustomModel}
+                  onClick={() => setApiOnlyFav((v) => !v)}
                   className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5"
-                  style={{ borderColor: "var(--border-strong)", color: "var(--text-primary)" }}
+                  style={{
+                    borderColor: apiOnlyFav ? "var(--accent)" : "var(--border-subtle)",
+                    background: apiOnlyFav ? "var(--accent-soft)" : "var(--bg-input)",
+                    color: apiOnlyFav ? "var(--accent)" : "var(--text-secondary)",
+                  }}
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  添加
+                  <Star className="h-3.5 w-3.5" />
+                  {isEn ? `Favorites (${favoriteModels.length})` : `仅收藏 (${favoriteModels.length})`}
                 </button>
+                {experienceMode === "pro" && (
+                  <div className="flex w-full sm:w-auto items-center gap-1">
+                    <input
+                      value={customModelInput}
+                      onChange={(e) => setCustomModelInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") handleAddCustomModel();
+                      }}
+                      placeholder={isEn ? "Add Model ID" : "手动添加模型 ID"}
+                      className="flex-1 min-w-0 sm:w-36 rounded-lg border px-2.5 py-1.5 outline-none"
+                      style={{ background: "var(--bg-input)", borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddCustomModel}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5"
+                      style={{ borderColor: "var(--border-strong)", color: "var(--text-primary)" }}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      {isEn ? "Add" : "添加"}
+                    </button>
+                  </div>
+                )}
               </div>
-            </div>
 
-            {shownRemoteModels.length === 0 ? (
-              <div className="py-4 text-center text-xs" style={{ color: "var(--text-muted)" }}>
-                {remoteModels.length === 0
-                  ? "尚未拉取到在线模型，请点击上方「配置 API」选择厂商并填写 Key，或手动添加模型 ID。"
-                  : "没有匹配的模型。"}
-              </div>
+              {shownRemoteModels.length === 0 ? (
+                <div className="py-4 text-center text-xs" style={{ color: "var(--text-muted)" }}>
+                  {remoteModels.length === 0
+                    ? isEn
+                      ? "No API models fetched yet. Click Configure API above or add a Model ID manually."
+                      : "尚未拉取到在线模型，请点击上方「配置 API」选择厂商并填写 Key，或手动添加模型 ID。"
+                    : isEn
+                    ? "No matching models."
+                    : "没有匹配的模型。"}
+                </div>
             ) : (
               <>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -593,7 +630,7 @@ export function EngineView() {
                             color: isActive ? "var(--success)" : "var(--accent-fg)",
                           }}
                         >
-                          {isActive ? "使用中" : "选用"}
+                          {isActive ? (isEn ? "Active" : "使用中") : isEn ? "Use" : "选用"}
                         </button>
                       </div>
                     );
@@ -607,7 +644,7 @@ export function EngineView() {
                       className="rounded-lg border px-4 py-1.5 text-xs"
                       style={{ borderColor: "var(--border-strong)", color: "var(--text-secondary)" }}
                     >
-                      展开更多 ({orderedRemoteModels.length - pageCap} 个未显示)
+                      {isEn ? `Show More (${orderedRemoteModels.length - pageCap} left)` : `展开更多 (${orderedRemoteModels.length - pageCap} 个未显示)`}
                     </button>
                   </div>
                 )}
@@ -620,20 +657,24 @@ export function EngineView() {
         {showLocalSection && (
           <div className="rounded-2xl border p-3.5 sm:p-5 space-y-3" style={{ borderColor: "var(--border-subtle)", background: "var(--bg-panel)" }}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-semibold">已安装本地模型 ({detected.length})</span>
-              <button
-                type="button"
-                onClick={() => apiFetch("/api/local_models/open_folder", { method: "POST", body: JSON.stringify({ target: "model" }) })}
-                className="inline-flex items-center gap-1 rounded-lg border px-3 py-1 text-xs"
-                style={{ borderColor: "var(--border-subtle)" }}
-              >
-                <FolderOpen className="h-3.5 w-3.5" />
-                打开 model 文件夹
-              </button>
+              <span className="text-sm font-semibold">{isEn ? `Installed Local Models (${detected.length})` : `已安装本地模型 (${detected.length})`}</span>
+              {experienceMode === "pro" && (
+                <button
+                  type="button"
+                  onClick={() => apiFetch("/api/local_models/open_folder", { method: "POST", body: JSON.stringify({ target: "model" }) })}
+                  className="inline-flex items-center gap-1 rounded-lg border px-3 py-1 text-xs"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  {isEn ? "Open model/" : "打开 model 文件夹"}
+                </button>
+              )}
             </div>
             {detected.length === 0 ? (
               <div className="text-xs py-3" style={{ color: "var(--text-muted)" }}>
-                尚未检测到本地 .gguf 文件，可直接在下方下载或把模型放入 model/ 目录。
+                {isEn
+                  ? "No local .gguf files detected. Download below or place files into model/."
+                  : "尚未检测到本地 .gguf 文件，可直接在下方下载或把模型放入 model/ 目录。"}
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -655,7 +696,7 @@ export function EngineView() {
                       onClick={async () => {
                         await saveSettingsPatch({ model: m.id });
                         await refreshModels();
-                        notify(`已切换模型：${m.name}`);
+                        notify(`${isEn ? "Selected model:" : "已切换模型："}${m.name}`);
                       }}
                       className="shrink-0 rounded-lg px-3 py-1 font-medium"
                       style={{
@@ -663,7 +704,7 @@ export function EngineView() {
                         color: settings?.model === m.id ? "var(--success)" : "var(--accent-fg)",
                       }}
                     >
-                      {settings?.model === m.id ? "使用中" : "选用"}
+                      {settings?.model === m.id ? (isEn ? "Active" : "使用中") : isEn ? "Use" : "选用"}
                     </button>
                   </div>
                 ))}
@@ -762,7 +803,7 @@ export function EngineView() {
         )}
 
         {/* Benchmark Center */}
-        {showLocalSection && (
+        {experienceMode === "pro" && showLocalSection && (
           <div className="rounded-2xl border p-3.5 sm:p-5 space-y-3 text-xs" style={{ borderColor: "var(--border-subtle)", background: "var(--bg-panel)" }}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-sm font-semibold">

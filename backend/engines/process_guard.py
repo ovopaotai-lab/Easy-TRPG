@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import atexit
+import json
 import logging
 import os
+import signal
 import socket
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from backend.config import BASE_DIR
 
@@ -113,6 +115,30 @@ def register_spawned_engine_proc(proc: Optional[subprocess.Popen]) -> None:
                 logger.debug("AssignProcessToJobObject failed: %s", exc)
 
 
+def has_spawned_engine_procs() -> bool:
+    with _PROCS_LOCK:
+        return any(p.poll() is None for p in _SPAWNED_PROCS)
+
+
+def terminate_pid_tree_sync(pid: int) -> None:
+    """Terminate a specific PID (and on Windows its child tree), never touching unrelated processes."""
+    if not pid or pid <= 0 or pid == os.getpid():
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=4,
+                **_win32_hidden_kwargs(),
+            )
+        else:
+            os.kill(pid, signal.SIGTERM)
+    except Exception as exc:
+        logger.debug("terminate_pid_tree_sync ignored: %s", exc)
+
+
 def terminate_process_tree_sync(proc: Optional[subprocess.Popen]) -> None:
     if proc is None:
         return
@@ -120,13 +146,7 @@ def terminate_process_tree_sync(proc: Optional[subprocess.Popen]) -> None:
         if proc.poll() is not None:
             return
         if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=4,
-                **_win32_hidden_kwargs(),
-            )
+            terminate_pid_tree_sync(proc.pid)
         else:
             proc.terminate()
             try:
@@ -137,8 +157,126 @@ def terminate_process_tree_sync(proc: Optional[subprocess.Popen]) -> None:
         logger.debug("terminate_process_tree_sync ignored: %s", exc)
 
 
+def _find_listening_pids_on_port(port: int) -> List[int]:
+    if port <= 0:
+        return []
+    pids: List[int] = []
+    seen: set[int] = set()
+    my_pid = os.getpid()
+    if os.name == "nt":
+        try:
+            r = subprocess.run(
+                ["netstat", "-ano", "-p", "TCP"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="ignore",
+                timeout=4,
+                **_win32_hidden_kwargs(),
+            )
+            for line in (r.stdout or "").splitlines():
+                parts = line.strip().split()
+                if len(parts) < 5 or parts[3].upper() != "LISTENING":
+                    continue
+                local_addr = parts[1]
+                host_part, _, port_part = local_addr.rpartition(":")
+                if port_part != str(port) or not host_part:
+                    continue
+                try:
+                    pid = int(parts[4])
+                except ValueError:
+                    continue
+                if pid > 0 and pid != my_pid and pid not in seen:
+                    seen.add(pid)
+                    pids.append(pid)
+        except Exception as exc:
+            logger.debug("netstat port scan failed: %s", exc)
+    else:
+        try:
+            r = subprocess.run(
+                ["lsof", "-ti", f"tcp:{port}", "-sTCP:LISTEN"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="ignore",
+                timeout=3,
+            )
+            for tok in (r.stdout or "").splitlines():
+                tok = tok.strip()
+                if not tok:
+                    continue
+                try:
+                    pid = int(tok)
+                except ValueError:
+                    continue
+                if pid > 0 and pid != my_pid and pid not in seen:
+                    seen.add(pid)
+                    pids.append(pid)
+        except Exception as exc:
+            logger.debug("lsof port scan failed: %s", exc)
+    return pids
+
+
+def _inspect_pid_identity(pid: int) -> str:
+    if os.name == "nt":
+        try:
+            ps_cmd = (
+                f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}' "
+                "| Select-Object Name,CommandLine | ConvertTo-Json -Compress)"
+            )
+            r = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="ignore",
+                timeout=4,
+                **_win32_hidden_kwargs(),
+            )
+            raw = (r.stdout or "").strip()
+            if not raw:
+                return ""
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    return f"{parsed.get('Name') or ''} {parsed.get('CommandLine') or ''}".lower()
+            except Exception:
+                pass
+            return raw.lower()
+        except Exception as exc:
+            logger.debug("Win32_Process inspection failed for %s: %s", pid, exc)
+            return ""
+    try:
+        r = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "args="],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="ignore",
+            timeout=3,
+        )
+        return (r.stdout or "").strip().lower()
+    except Exception:
+        return ""
+
+
+def terminate_listener_on_port_sync(port: int, cmdline_markers: tuple[str, ...]) -> bool:
+    """Terminate ONLY a confirmed engine process listening on `port` matching `cmdline_markers`."""
+    markers = tuple(m.lower() for m in cmdline_markers if m)
+    if port <= 0 or not markers:
+        return False
+    killed = False
+    for pid in _find_listening_pids_on_port(port):
+        ident = _inspect_pid_identity(pid)
+        if ident and any(m in ident for m in markers):
+            logger.info("Terminating engine listener pid=%s on port %s", pid, port)
+            terminate_pid_tree_sync(pid)
+            killed = True
+    return killed
+
+
 def kill_processes_by_image_name(names: tuple[str, ...]) -> None:
-    """Terminate local engine binaries matching image names (safe scoped cleanup)."""
+    """Deprecated: kept only for compatibility; never invoke during routine shutdown or engine checks."""
     if os.name == "nt":
         kw = _win32_hidden_kwargs()
         for nm in names:
@@ -161,12 +299,12 @@ def kill_processes_by_image_name(names: tuple[str, ...]) -> None:
 
 
 def shutdown_local_engines_sync() -> None:
+    """Terminate only local engine subprocesses actually spawned by this Easy-TRPG process."""
     with _PROCS_LOCK:
         procs = list(_SPAWNED_PROCS)
         _SPAWNED_PROCS.clear()
     for p in procs:
         terminate_process_tree_sync(p)
-    kill_processes_by_image_name(("llama-server.exe", "strata.exe", "strata-vision.exe", "llama-server", "strata"))
 
 
 def install_process_exit_guards() -> None:

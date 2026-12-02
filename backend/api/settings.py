@@ -8,6 +8,7 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends
 
 from backend.config import sanitize_settings_numbers
+from backend.content.catalog import normalize_lang, sync_builtin_projects_language
 from backend.core.auth import get_current_user
 from backend.core.security import is_masked_api_key, is_self_workbench_url, mask_settings_for_client
 from backend.engines.hardware import get_hardware_snapshot_async
@@ -63,6 +64,8 @@ async def update_settings(payload: Dict[str, Any], username: str = Depends(get_c
 
     sanitize_settings_numbers(current)
     saved = db.save_settings(current)
+    if "language" in payload:
+        sync_builtin_projects_language(db, normalize_lang(saved.get("language")))
     resp = mask_settings_for_client(saved)
     if warnings:
         resp["warnings"] = warnings
@@ -109,10 +112,13 @@ async def hardware_recommend(username: str = Depends(get_current_user)):
     rec = {
         "max_context_k": hw["recommended_max_context_k"],
         "low_spec_mode": "on" if hw["low_spec_recommended"] else "off",
-        "temperature": 0.68,
-        "top_p": 0.90,
-        "min_p": 0.06,
-        "repetition_penalty": 1.05,
+        "temperature": 0.7,
+        "top_p": 0.95,
+        "top_k": 40,
+        "min_p": 0.05,
+        "repetition_penalty": 1.0,
+        "frequency_penalty": 0.0,
+        "presence_penalty": 0.0,
         "max_tokens": 4096 if hw["low_spec_recommended"] else 8192,
     }
     return {"status": "ok", "hardware": hw, "recommended": rec}

@@ -11,7 +11,13 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 
 from backend.config import WORLDBOOK_TEMPLATE_JSON, normalize_project_schema, normalize_worldbook_item
-from backend.content.catalog import EXPLORE_PRESET_APPS
+from backend.content.catalog import (
+    EXPLORE_PRESET_APPS,
+    get_explore_categories,
+    get_explore_preset_apps,
+    normalize_lang,
+    sync_builtin_projects_language,
+)
 from backend.core.auth import get_current_user
 from backend.core.card_codec import (
     extract_png_card_json,
@@ -23,6 +29,7 @@ from backend.core.media import auto_save_to_gallery
 from backend.core.security import sanitize_id
 from backend.core.variables import interpolate_variables
 from backend.storage.db import get_user_db
+from backend.trpg.formula_engine import apply_rule_engine_stats_to_state, resolve_project_rule_engine
 from backend.trpg.state_engine import empty_game_state
 
 router = APIRouter()
@@ -31,6 +38,9 @@ router = APIRouter()
 @router.get("/api/projects")
 def get_projects(username: str = Depends(get_current_user)):
     db = get_user_db(username)
+    lang = normalize_lang((db.get_settings() or {}).get("language"))
+    if db.get_meta("builtin_lang") != lang:
+        sync_builtin_projects_language(db, lang)
     return db.list_projects()
 
 
@@ -44,12 +54,38 @@ def get_project(project_id: str, username: str = Depends(get_current_user)):
     return proj
 
 
+_CUSTOM_CONTENT_KEYS = (
+    "name",
+    "description",
+    "detailed_description",
+    "system_prompt",
+    "opening_statement",
+    "opening_greetings",
+    "prefix",
+    "suffix",
+    "world_book",
+    "setup_deck",
+    "rule_engine",
+    "quick_replies",
+    "memory_palace",
+    "initial_state",
+    "bundled_cards",
+    "tags",
+)
+
+
 @router.post("/api/projects")
 def save_project(payload: Dict[str, Any], username: str = Depends(get_current_user)):
     db = get_user_db(username)
     pid = sanitize_id(payload.get("id") or f"proj_{uuid.uuid4().hex[:8]}")
     payload = dict(payload)
     payload["id"] = pid
+    existing = db.get_project(pid)
+    if existing is None or existing.get("user_customized") or payload.get("user_customized"):
+        payload["user_customized"] = True
+    else:
+        changed = any(k in payload and payload.get(k) != existing.get(k) for k in _CUSTOM_CONTENT_KEYS)
+        payload["user_customized"] = changed
     saved = db.save_project(payload)
     s = db.get_settings()
     if not s.get("active_project_id"):
@@ -89,12 +125,15 @@ def fork_project(payload: Dict[str, Any], username: str = Depends(get_current_us
 
 
 @router.get("/api/explore")
-def list_explore_apps(request: Request, category: Optional[str] = None, q: Optional[str] = None):
+def list_explore_apps(request: Request, category: Optional[str] = None, q: Optional[str] = None, lang: Optional[str] = None):
     username = get_current_user(request)
     db = get_user_db(username)
+    eff_lang = normalize_lang(lang or (db.get_settings() or {}).get("language"))
+    if db.get_meta("builtin_lang") != eff_lang:
+        sync_builtin_projects_language(db, eff_lang)
     user_projects = [{**p, "_is_user_project": True} for p in db.list_projects()]
-    results = list(EXPLORE_PRESET_APPS)
-    if category and category != "全部":
+    results = list(get_explore_preset_apps(eff_lang))
+    if category and category not in ("全部", "All"):
         results = [a for a in results if a.get("category") == category]
     if q and q.strip():
         kw = q.strip().lower()
@@ -106,7 +145,8 @@ def list_explore_apps(request: Request, category: Optional[str] = None, q: Optio
         ]
     return {
         "status": "ok",
-        "categories": ["全部", "我的剧本", "奇幻冒险", "悬疑克苏鲁", "古风仙侠", "赛博朋克", "TRPG跑团"],
+        "language": eff_lang,
+        "categories": get_explore_categories(eff_lang),
         "user_projects": user_projects,
         "apps": results,
     }
@@ -128,27 +168,44 @@ def get_explore_cg_preview(cg_key: str):
 @router.post("/api/explore/install")
 def install_explore_app(payload: Dict[str, Any], username: str = Depends(get_current_user)):
     app_id = str(payload.get("app_id") or "")
-    template = next((a for a in EXPLORE_PRESET_APPS if a["id"] == app_id), None)
+    db = get_user_db(username)
+    s = db.get_settings()
+    eff_lang = normalize_lang(payload.get("language") or s.get("language"))
+    template = next((a for a in get_explore_preset_apps(eff_lang) if a["id"] == app_id), None)
     if not template:
         raise HTTPException(status_code=404, detail="剧本模板不存在")
 
-    db = get_user_db(username)
-    saved_proj = db.save_project(template)
+    existing_proj = db.get_project(app_id)
+    if existing_proj and not payload.get("force_reset"):
+        saved_proj = existing_proj
+    else:
+        tpl_copy = dict(template)
+        tpl_copy["user_customized"] = False
+        saved_proj = db.save_project(tpl_copy)
 
     # Install bundled character cards if not already present
-    existing_card_names = {c.get("name") for c in db.list_cards()}
+    existing_cards = db.list_cards()
+    existing_card_ids = {c.get("id") for c in existing_cards}
+    existing_card_names = {c.get("name") for c in existing_cards}
     installed_card_ids: List[str] = []
     for bc in template.get("bundled_cards") or []:
         if isinstance(bc, dict) and bc.get("name"):
-            if bc["name"] not in existing_card_names:
-                saved_c = db.save_card(bc)
+            bc_id = bc.get("id")
+            if (bc_id and bc_id not in existing_card_ids) and bc["name"] not in existing_card_names:
+                bc_copy = dict(bc)
+                bc_copy.setdefault("user_customized", False)
+                saved_c = db.save_card(bc_copy)
                 installed_card_ids.append(saved_c["id"])
+                existing_card_ids.add(saved_c["id"])
+                existing_card_names.add(saved_c["name"])
             else:
-                match_c = next((c for c in db.list_cards() if c.get("name") == bc["name"]), None)
+                match_c = next(
+                    (c for c in existing_cards if (bc_id and c.get("id") == bc_id) or c.get("name") == bc["name"]),
+                    None,
+                )
                 if match_c:
                     installed_card_ids.append(match_c["id"])
 
-    s = db.get_settings()
     s["active_project_id"] = saved_proj["id"]
     db.save_settings(s)
 
@@ -171,7 +228,12 @@ def install_explore_app(payload: Dict[str, Any], username: str = Depends(get_cur
         init_msgs = []
         ogs = saved_proj.get("opening_greetings") or []
         init_state = empty_game_state(saved_proj.get("initial_state"))
-        if ogs and payload.get("with_opening", True):
+        init_state, _ = apply_rule_engine_stats_to_state(init_state, resolve_project_rule_engine(saved_proj), is_init=True)
+        skip_auto_opening = bool(
+            (saved_proj.get("guided_meta") or {}).get("skip_auto_opening")
+            or (saved_proj.get("setup_deck") or {}).get("enabled")
+        )
+        if ogs and payload.get("with_opening", True) and not skip_auto_opening:
             rendered = interpolate_variables(ogs[0]["content"], saved_proj.get("prompt_variables", []), {})
             init_msgs.append(
                 {

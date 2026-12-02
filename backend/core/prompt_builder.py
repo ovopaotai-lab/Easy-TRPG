@@ -9,12 +9,15 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from backend.config import (
     DEFAULT_GLOBAL_SYSTEM_PROTOCOL_PROMPT,
+    DEFAULT_GLOBAL_SYSTEM_PROTOCOL_PROMPT_EN,
     build_ui_modules_spec_block,
     is_free_chat_project,
     is_simple_trpg_project,
     safe_float,
     safe_int,
 )
+from backend.core import context_guard
+from backend.core.history_optimizer import is_history_optimization_enabled, optimize_history_for_prompt
 from backend.core.media import optimize_images_async, resolve_gallery_ref_to_data_url
 from backend.core.memory import (
     build_frozen_chapters_block,
@@ -28,6 +31,7 @@ from backend.core.video_processor import format_video_text_summary
 from backend.core.worldbook import evaluate_world_book_layered
 from backend.storage.db import UserDatabase
 from backend.trpg.state_engine import GameState, format_compact_state_for_prompt
+from backend.trpg.stream_parser import build_prompt_frozen_content
 
 _LEGACY_HINT_RE = re.compile(
     r"\s*[（(]请根据当前剧本世界观与角色设定，直接以第二人称代入感展开第一幕沉浸式场景描写[^）)]*[）)]\s*"
@@ -96,14 +100,14 @@ def import_sillytavern_preset(raw_preset: Dict[str, Any], name: str = "") -> Dic
     return {
         "name": name or str(raw_preset.get("name") or "SillyTavern 预设"),
         "temperature": safe_float(raw_preset.get("temperature"), 0.7),
-        "top_p": safe_float(raw_preset.get("top_p"), 0.9),
+        "top_p": safe_float(raw_preset.get("top_p"), 0.95),
         "top_k": safe_int(raw_preset.get("top_k"), 40),
         "min_p": safe_float(raw_preset.get("min_p"), 0.05),
-        "repetition_penalty": safe_float(raw_preset.get("repetition_penalty"), 1.05),
+        "repetition_penalty": safe_float(raw_preset.get("repetition_penalty"), 1.0),
         "frequency_penalty": safe_float(raw_preset.get("frequency_penalty"), 0.0),
         "presence_penalty": safe_float(raw_preset.get("presence_penalty"), 0.0),
         "max_tokens": safe_int(raw_preset.get("openai_max_tokens"), 4096),
-        "block_order": ["system", "persona", "cards", "constant_wb", "chapters", "memory_palace", "history", "dynamic_wb", "state", "author_note", "user_turn"],
+        "block_order": ["system", "cards", "constant_wb", "chapters", "memory_palace", "history", "dynamic_wb", "state", "author_note", "user_turn"],
         "custom_blocks": custom_blocks,
         "source": "sillytavern",
     }
@@ -117,41 +121,54 @@ def _select_history_chunked(
     max_context_k: int,
     fixed_overhead_tokens: int,
     keep_recent_msgs: int,
+    hard_budget_tokens: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """
     Chunked high-watermark eviction:
     Keep 100% of history until hitting budget; when exceeded, drop oldest ~25% in a single step
     so the next several turns retain an identical prefix for KV-cache hits!
+    Also enforces `hard_budget_tokens` in ALL context modes (including `turns`) so local engines never OOM/overflow.
     """
     if not history_messages:
         return []
+    pool = list(history_messages)
     if context_mode == "turns":
         limit = max(2, max_turns * 2)
-        if len(history_messages) <= limit:
-            return list(history_messages)
-        # Drop extra 25% batch when exceeding turn cap
-        drop_n = max(2, (len(history_messages) - limit) + max(2, limit // 4))
-        return list(history_messages[min(len(history_messages) - 2, drop_n):])
+        if len(pool) > limit:
+            # Drop extra 25% batch when exceeding turn cap
+            drop_n = max(2, (len(pool) - limit) + max(2, limit // 4))
+            pool = list(pool[min(len(pool) - 2, drop_n):])
 
-    budget = max(1024, (max_context_k * 1024) - fixed_overhead_tokens)
-    msg_tokens = [estimate_tokens(str(m.get("prompt_content") or m.get("content") or "")) + 12 for m in history_messages]
+    base_cap = hard_budget_tokens if hard_budget_tokens is not None else (max_context_k * 1024)
+    budget = max(1024, base_cap - fixed_overhead_tokens)
+    msg_tokens = [estimate_tokens(str(m.get("prompt_content") or m.get("content") or "")) + 12 for m in pool]
     total_tok = sum(msg_tokens)
     if total_tok <= budget:
-        return list(history_messages)
+        return pool
 
     # Exceeded budget -> evict oldest down to 75% target watermark (or at least keep_recent_msgs)
     target_tok = int(budget * 0.75)
-    min_keep = min(len(history_messages), max(2, keep_recent_msgs))
-    max_start = len(history_messages) - min_keep
+    min_keep = min(len(pool), max(2, keep_recent_msgs))
+    max_start = len(pool) - min_keep
     acc = total_tok
     start_idx = 0
     while start_idx < max_start and acc > target_tok:
         acc -= msg_tokens[start_idx]
         start_idx += 1
+
+    # Hard anti-overflow guard when explicit engine/prompt budget is enforced
+    effective_max_start = max_start
+    if hard_budget_tokens is not None and acc > budget:
+        hard_max_start = max(0, len(pool) - min(len(pool), 2))
+        while start_idx < hard_max_start and acc > budget:
+            acc -= msg_tokens[start_idx]
+            start_idx += 1
+        effective_max_start = hard_max_start
+
     # Ensure we start on a user boundary if possible for clean alternation
-    if start_idx < max_start and history_messages[start_idx].get("role") == "assistant":
+    if start_idx < effective_max_start and pool[start_idx].get("role") == "assistant":
         start_idx += 1
-    return list(history_messages[start_idx:])
+    return list(pool[start_idx:])
 
 
 async def assemble_kv_friendly_prompt(
@@ -169,19 +186,34 @@ async def assemble_kv_friendly_prompt(
     speaker_card: Optional[Dict[str, Any]] = None,
     model_id: str = "",
     turn_video_bundles: Optional[List[Dict[str, Any]]] = None,
+    completion_params: Optional[Dict[str, Any]] = None,
+    hidden_system_directive: Optional[str] = None,
+    auto_dice_roll: Optional[Dict[str, Any]] = None,
+    endpoint: Optional[Dict[str, Any]] = None,
+    engine_max_tokens_override: int = 0,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any], List[str]]:
     """
     Build OpenAI-shape messages using 3-Layer KV-Cache-Friendly Architecture:
-      Layer 0 (Immutable Prefix): System + Persona + Cards + Constant WB + Frozen Chapters + Memory Palace
+      Layer 0 (Immutable Prefix): System + Cards + Constant WB + Frozen Chapters + Memory Palace
       Layer 1 (Immutable History): Frozen prompt_content per historical node + chunked eviction
       Layer 2 (Dynamic Tail, Depth 0-2): Dynamic WB + FTS5 Recall + Live State + Author's Note + User Turn
     """
-    comp_params = dict(project_data.get("completion_params") or {})
+    comp_params: Dict[str, Any] = {}
+    for k in ("context_mode", "max_context_k", "keep_recent_messages", "worldbook_scan_depth", "kv_cache_mode"):
+        if k in settings and settings[k] is not None:
+            comp_params[k] = settings[k]
+    proj_comp = dict(project_data.get("completion_params") or {})
     use_global = bool(project_data.get("use_global_params", True))
-    if use_global:
-        for k in ("context_mode", "max_context_k", "keep_recent_messages", "worldbook_scan_depth", "kv_cache_mode"):
-            if k in settings and settings[k] is not None:
-                comp_params[k] = settings[k]
+    if not use_global:
+        comp_params.update({k: v for k, v in proj_comp.items() if v is not None})
+    else:
+        for k, v in proj_comp.items():
+            if k not in comp_params and v is not None:
+                comp_params[k] = v
+    chat_params = chat_data.get("chat_params") if isinstance(chat_data.get("chat_params"), dict) else {}
+    for k, v in chat_params.items():
+        if v is not None:
+            comp_params[k] = v
 
     context_mode = str(comp_params.get("context_mode") or "tokens").lower()
     max_turns = max(1, safe_int(comp_params.get("context", project_data.get("max_context_turns", 96)), 96))
@@ -189,16 +221,13 @@ async def assemble_kv_friendly_prompt(
     keep_recent_msgs = max(2, safe_int(comp_params.get("keep_recent_messages"), 6))
     wb_scan_depth = max(1, safe_int(comp_params.get("worldbook_scan_depth"), 5))
 
+    lang_str = str((settings or {}).get("language") or "zh-CN")
+    is_en = lang_str.lower().startswith("en")
     chat_inputs = dict(chat_data.get("variables") or chat_data.get("inputs") or {})
     prompt_vars = project_data.get("prompt_variables") or []
 
-    # Resolve User Persona
-    personas = db.list_personas()
-    persona_id = str(chat_data.get("persona_id") or "")
-    persona = next((p for p in personas if p["id"] == persona_id), None) or next((p for p in personas if p.get("is_default")), None)
-    user_name = str(persona.get("name") if persona else chat_inputs.get("user") or "玩家")
-    persona_desc = str(persona.get("description") if persona else "")
-    char_name = str(speaker_card.get("name") if speaker_card else project_data.get("name") or "主持人")
+    user_name = str(chat_inputs.get("user") or ("Player" if is_en else "玩家"))
+    char_name = str(speaker_card.get("name") if speaker_card else project_data.get("name") or ("GM" if is_en else "主持人"))
 
     # Gather permanent character cards + worldbooks
     all_cards = list(turn_char_cards or [])
@@ -239,7 +268,6 @@ async def assemble_kv_friendly_prompt(
         chat_inputs,
         user_name=user_name,
         char_name=char_name,
-        persona_desc=persona_desc,
     ).strip()
     if raw_sys:
         layer0_parts.append(raw_sys)
@@ -249,40 +277,43 @@ async def assemble_kv_friendly_prompt(
     if not is_free and not is_simple:
         proto = str(project_data.get("system_protocol_prompt") or "").strip()
         if not proto and project_data.get("status_panel_enabled", True):
-            proto = DEFAULT_GLOBAL_SYSTEM_PROTOCOL_PROMPT
+            proto = DEFAULT_GLOBAL_SYSTEM_PROTOCOL_PROMPT_EN if is_en else DEFAULT_GLOBAL_SYSTEM_PROTOCOL_PROMPT
         if proto:
             layer0_parts.append(proto)
-        ui_block = build_ui_modules_spec_block(project_data)
+        ui_block = build_ui_modules_spec_block(project_data, lang=lang_str)
         if ui_block:
             layer0_parts.append(ui_block)
-
-    if persona and persona_desc:
-        layer0_parts.append(f"【玩家人设：{user_name}】\n{persona_desc}")
 
     cards_sys = format_character_cards_block(all_cards, for_system=True)
     if cards_sys:
         layer0_parts.append(cards_sys)
 
     if wb_res["constant_system"]:
-        layer0_parts.append("【核心世界观常驻设定】\n" + "\n\n".join(wb_res["constant_system"]))
+        wb_hdr = "[Core Worldview Lore]" if is_en else "【核心世界观常驻设定】"
+        layer0_parts.append(f"{wb_hdr}\n" + "\n\n".join(wb_res["constant_system"]))
 
     mem_palace = project_data.get("memory_palace") or []
     if mem_palace:
+        mp_default = "Long-Term Note" if is_en else "长期记忆"
         mp_lines = [
-            f"【{m.get('title') or m.get('key') or '长期记忆'}】：{interpolate_variables(str(m.get('content') or ''), prompt_vars, chat_inputs)}"
+            f"[{m.get('title') or m.get('key') or mp_default}]: {interpolate_variables(str(m.get('content') or ''), prompt_vars, chat_inputs)}"
+            if is_en
+            else f"【{m.get('title') or m.get('key') or mp_default}】：{interpolate_variables(str(m.get('content') or ''), prompt_vars, chat_inputs)}"
             for m in mem_palace
             if isinstance(m, dict) and str(m.get("content") or "").strip()
         ]
         if mp_lines:
-            layer0_parts.append("【记忆宫殿】\n" + "\n".join(mp_lines))
+            mp_hdr = "[Memory Palace]" if is_en else "【记忆宫殿】"
+            layer0_parts.append(f"{mp_hdr}\n" + "\n".join(mp_lines))
 
-    chapters_block = build_frozen_chapters_block(chat_data.get("chapters") or [])
+    chapters_block = build_frozen_chapters_block(chat_data.get("chapters") or [], lang=lang_str)
     if chapters_block:
         layer0_parts.append(chapters_block)
 
     rolling_sum = str(chat_data.get("summary") or "").strip()
     if rolling_sum:
-        layer0_parts.append(f"【前情摘要】\n{rolling_sum}")
+        sum_hdr = "[Story Summary]" if is_en else "【前情摘要】"
+        layer0_parts.append(f"{sum_hdr}\n{rolling_sum}")
 
     # Apply preset custom system blocks if active
     preset_id = str(chat_data.get("preset_id") or "")
@@ -297,22 +328,44 @@ async def assemble_kv_friendly_prompt(
     # ==================== LAYER 2 (pre-estimate overhead for Layer 1 sizing) ====================
     tail_injections: List[Dict[str, str]] = []
     if wb_res["dynamic_system"]:
+        dyn_hdr = "[Relevant Worldbook Entries]" if is_en else "【本回合关联世界书设定】"
         tail_injections.append(
             {
                 "role": "system",
-                "content": "【本回合关联世界书设定】\n" + "\n\n".join(wb_res["dynamic_system"]),
+                "content": f"{dyn_hdr}\n" + "\n\n".join(wb_res["dynamic_system"]),
             }
         )
 
     # ==================== LAYER 1: IMMUTABLE HISTORY ====================
-    fixed_tokens = estimate_tokens(static_system_text) + estimate_tokens(user_display_text) + 1200
+    raw_sum_cnt = safe_int(chat_data.get("summarized_count"), 0)
+    has_compacted_mem = bool(rolling_sum or (chat_data.get("chapters") or []))
+    already_summarized = (
+        min(max(0, raw_sum_cnt), max(0, len(history_messages) - 2))
+        if has_compacted_mem and len(history_messages) > 2
+        else 0
+    )
+    active_history_pool = history_messages[already_summarized:] if already_summarized > 0 else history_messages
+    opt_enabled = is_history_optimization_enabled(project_data, settings)
+    optimized_history_pool, opt_stats = optimize_history_for_prompt(active_history_pool, enabled=opt_enabled)
+
+    ctx_win = context_guard.compute_effective_context_window(
+        settings,
+        project_data,
+        model_id=model_id,
+        endpoint=endpoint,
+        completion_params=completion_params if completion_params is not None else comp_params,
+        engine_max_tokens_override=engine_max_tokens_override,
+        chat_params=chat_params,
+    )
+    fixed_tokens = estimate_tokens(static_system_text) + estimate_tokens(user_display_text) + 400
     selected_history = _select_history_chunked(
-        history_messages,
+        optimized_history_pool,
         context_mode=context_mode,
         max_turns=max_turns,
         max_context_k=max_context_k,
         fixed_overhead_tokens=fixed_tokens,
         keep_recent_msgs=keep_recent_msgs,
+        hard_budget_tokens=ctx_win["prompt_budget_tokens"],
     )
     selected_ids = {str(m.get("id") or "") for m in selected_history}
 
@@ -325,13 +378,13 @@ async def assemble_kv_friendly_prompt(
             excluded_node_ids=selected_ids,
             limit=3,
         )
-        recall_txt = format_episodic_recall_block(recalled)
+        recall_txt = format_episodic_recall_block(recalled, lang=lang_str)
         if recall_txt:
             tail_injections.append({"role": "system", "content": recall_txt})
 
     # Live Compact TRPG State Snapshot in Tail
     if active_state is not None and not is_free:
-        state_txt = format_compact_state_for_prompt(active_state)
+        state_txt = format_compact_state_for_prompt(active_state, lang=lang_str)
         if state_txt:
             tail_injections.append({"role": "system", "content": state_txt})
 
@@ -342,9 +395,16 @@ async def assemble_kv_friendly_prompt(
         tail_injections.append(
             {
                 "role": "system",
-                "content": f"【本回合主视角发言角色：{sp_name}】\n请以「{sp_name}」的口吻、立场与行动逻辑主导本回合反应，同时自然推动场景。人物参考：{sp_desc}",
+                "content": (
+                    f"[Featured Speaker: {sp_name}]\nLead this turn in '{sp_name}'s voice, perspective, and agency while advancing the scene naturally. Reference: {sp_desc}"
+                    if is_en
+                    else f"【本回合主视角发言角色：{sp_name}】\n请以「{sp_name}」的口吻、立场与行动逻辑主导本回合反应，同时自然推动场景。人物参考：{sp_desc}"
+                ),
             }
         )
+
+    if hidden_system_directive and str(hidden_system_directive).strip():
+        tail_injections.append({"role": "system", "content": str(hidden_system_directive).strip()})
 
     assembled_msgs: List[Dict[str, Any]] = []
     if static_system_text:
@@ -371,7 +431,14 @@ async def assemble_kv_friendly_prompt(
             assembled_msgs.append({"role": "user", "content": txt})
         elif role == "assistant":
             # Use frozen prompt_content saved when message was written -> 100% KV prefix stability!
-            frozen_p = str(h.get("prompt_content") or h.get("content") or "")
+            raw_pc = h.get("prompt_content")
+            frozen_p = (
+                raw_pc
+                if (isinstance(raw_pc, str) and raw_pc.strip())
+                else build_prompt_frozen_content(str(h.get("content") or ""))
+            )
+            if not frozen_p.strip():
+                continue
             assembled_msgs.append({"role": "assistant", "content": frozen_p})
 
     # Insert Layer 2 Dynamic Tail injections BEFORE current user turn
@@ -474,6 +541,11 @@ async def assemble_kv_friendly_prompt(
         "immutable_prefix_tokens": estimate_tokens(static_system_text),
         "history_turns_included": len(selected_history),
         "history_turns_total": len(history_messages),
+        "summarized_count": already_summarized,
+        "completion_params": dict(completion_params if completion_params is not None else comp_params),
+        "context_window": ctx_win,
+        "history_optimization": opt_stats,
+        **({"auto_dice_roll": auto_dice_roll} if auto_dice_roll is not None else {}),
         "triggered_worldbooks": wb_res["triggered_logs"],
         "applied_regex": applied_rx,
         "assembled_messages": [

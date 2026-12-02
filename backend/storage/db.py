@@ -93,9 +93,9 @@ class UserDatabase:
                     summarized_count INTEGER NOT NULL DEFAULT 0,
                     author_note_json TEXT NOT NULL DEFAULT '{}',
                     group_config_json TEXT NOT NULL DEFAULT '{}',
-                    persona_id TEXT NOT NULL DEFAULT '',
                     preset_id TEXT NOT NULL DEFAULT '',
                     variables_json TEXT NOT NULL DEFAULT '{}',
+                    chat_params_json TEXT NOT NULL DEFAULT '{}',
                     visited_wb_json TEXT NOT NULL DEFAULT '[]',
                     cg_unlocked_json TEXT NOT NULL DEFAULT '[]',
                     parent_chat_id TEXT NOT NULL DEFAULT '',
@@ -162,16 +162,6 @@ class UserDatabase:
                     updated_at REAL NOT NULL
                 );
 
-                CREATE TABLE IF NOT EXISTS personas (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    avatar_asset_id TEXT NOT NULL DEFAULT '',
-                    description TEXT NOT NULL DEFAULT '',
-                    is_default INTEGER NOT NULL DEFAULT 0,
-                    created_at REAL NOT NULL,
-                    updated_at REAL NOT NULL
-                );
-
                 CREATE TABLE IF NOT EXISTS presets (
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
@@ -230,6 +220,10 @@ class UserDatabase:
                 );
                 """
             )
+            chat_cols = {r[1] for r in c.execute("PRAGMA table_info(chats)").fetchall()}
+            if "chat_params_json" not in chat_cols:
+                c.execute("ALTER TABLE chats ADD COLUMN chat_params_json TEXT NOT NULL DEFAULT '{}'")
+            c.execute("DROP TABLE IF EXISTS personas")
             c.execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)",
                 (str(SCHEMA_VERSION),),
@@ -446,6 +440,8 @@ class UserDatabase:
             messages = [self._build_message_dict(n, swipes_by_node.get(n["id"], [])) for n in chain]
             active_state = messages[-1].get("state_snapshot") if messages else {}
             variables = _json_loads(row["variables_json"], {})
+            chat_params_raw = _json_loads(row["chat_params_json"], {}) if "chat_params_json" in row.keys() else {}
+            chat_params = chat_params_raw if isinstance(chat_params_raw, dict) else {}
             chapters = self.list_chapters(chat_id)
             return {
                 "id": row["id"],
@@ -457,10 +453,10 @@ class UserDatabase:
                 "summarized_count": row["summarized_count"],
                 "author_note": _json_loads(row["author_note_json"], {"content": "", "depth": 3, "role": "system", "enabled": True}),
                 "group_config": _json_loads(row["group_config_json"], {"enabled": False, "members": [], "mode": "round_robin"}),
-                "persona_id": row["persona_id"],
                 "preset_id": row["preset_id"],
                 "inputs": variables,
                 "variables": variables,
+                "chat_params": chat_params,
                 "visited_wb_ids": _json_loads(row["visited_wb_json"], []),
                 "cg_unlocked": _json_loads(row["cg_unlocked_json"], []),
                 "parent_chat_id": row["parent_chat_id"],
@@ -478,10 +474,10 @@ class UserDatabase:
         title: str,
         model: str = "",
         variables: Optional[Dict[str, Any]] = None,
+        chat_params: Optional[Dict[str, Any]] = None,
         initial_state: Optional[Dict[str, Any]] = None,
         author_note: Optional[Dict[str, Any]] = None,
         group_config: Optional[Dict[str, Any]] = None,
-        persona_id: str = "",
         preset_id: str = "",
         parent_chat_id: str = "",
         init_messages: Optional[List[Dict[str, Any]]] = None,
@@ -494,12 +490,13 @@ class UserDatabase:
         c_ts = created_at if created_at is not None else now
         u_ts = updated_at if updated_at is not None else now
         vars_dict = dict(variables or {})
+        cp_dict = dict(chat_params or {}) if isinstance(chat_params, dict) else {}
         an_dict = author_note or {"content": "", "depth": 3, "role": "system", "enabled": True}
         gc_dict = group_config or {"enabled": False, "members": [], "mode": "round_robin"}
         with self._lock:
             self._conn.execute(
                 "INSERT INTO chats(id, project_id, title, model, active_node_id, summary, summarized_count, "
-                "author_note_json, group_config_json, persona_id, preset_id, variables_json, visited_wb_json, "
+                "author_note_json, group_config_json, preset_id, variables_json, chat_params_json, visited_wb_json, "
                 "cg_unlocked_json, parent_chat_id, created_at, updated_at) "
                 "VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?, ?, ?)",
                 (
@@ -511,9 +508,9 @@ class UserDatabase:
                     summarized_count,
                     _json_dumps(an_dict),
                     _json_dumps(gc_dict),
-                    persona_id,
                     preset_id,
                     _json_dumps(vars_dict),
+                    _json_dumps(cp_dict),
                     parent_chat_id,
                     c_ts,
                     u_ts,
@@ -923,7 +920,6 @@ class UserDatabase:
                 "active_node_id": "active_node_id",
                 "summary": "summary",
                 "summarized_count": "summarized_count",
-                "persona_id": "persona_id",
                 "preset_id": "preset_id",
             }
             for k, col in direct_map.items():
@@ -935,6 +931,7 @@ class UserDatabase:
                 "group_config": "group_config_json",
                 "variables": "variables_json",
                 "inputs": "variables_json",
+                "chat_params": "chat_params_json",
                 "visited_wb_ids": "visited_wb_json",
                 "cg_unlocked": "cg_unlocked_json",
             }
@@ -1024,55 +1021,6 @@ class UserDatabase:
         with self._lock:
             self._conn.execute("DELETE FROM character_cards WHERE id=?", (card_id,))
             self._conn.execute("DELETE FROM fts_cards WHERE card_id=?", (card_id,))
-            self._conn.commit()
-
-    # -------------------- Personas --------------------
-    def list_personas(self) -> List[Dict[str, Any]]:
-        with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM personas ORDER BY is_default DESC, updated_at DESC"
-            ).fetchall()
-            return [
-                {
-                    "id": r["id"],
-                    "name": r["name"],
-                    "avatar_asset_id": r["avatar_asset_id"],
-                    "description": r["description"],
-                    "is_default": bool(r["is_default"]),
-                    "created_at": r["created_at"],
-                    "updated_at": r["updated_at"],
-                }
-                for r in rows
-            ]
-
-    def save_persona(self, persona: Dict[str, Any]) -> Dict[str, Any]:
-        pid = str(persona.get("id") or f"per_{uuid.uuid4().hex[:8]}")
-        now = time.time()
-        is_def = bool(persona.get("is_default", False))
-        with self._lock:
-            if is_def:
-                self._conn.execute("UPDATE personas SET is_default=0")
-            self._conn.execute(
-                "INSERT INTO personas(id, name, avatar_asset_id, description, is_default, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, "
-                "avatar_asset_id=excluded.avatar_asset_id, description=excluded.description, "
-                "is_default=excluded.is_default, updated_at=excluded.updated_at",
-                (
-                    pid,
-                    str(persona.get("name") or "冒险者"),
-                    str(persona.get("avatar_asset_id") or ""),
-                    str(persona.get("description") or ""),
-                    1 if is_def else 0,
-                    float(persona.get("created_at") or now),
-                    now,
-                ),
-            )
-            self._conn.commit()
-        return next((p for p in self.list_personas() if p["id"] == pid), {})
-
-    def delete_persona(self, persona_id: str) -> None:
-        with self._lock:
-            self._conn.execute("DELETE FROM personas WHERE id=?", (persona_id,))
             self._conn.commit()
 
     # -------------------- Presets (Prompt Manager / ST Presets) --------------------
@@ -1224,6 +1172,22 @@ class UserDatabase:
                 "SELECT log_json FROM prompt_logs WHERE chat_id=? ORDER BY id DESC LIMIT 1", (chat_id,)
             ).fetchone()
             return _json_loads(r["log_json"], None) if r else None
+
+    def list_prompt_logs(self, chat_id: str, limit: int = 15) -> List[Dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, node_id, log_json, created_at FROM prompt_logs WHERE chat_id=? ORDER BY id DESC LIMIT ?",
+                (chat_id, max(1, min(25, int(limit)))),
+            ).fetchall()
+            out: List[Dict[str, Any]] = []
+            for r in rows:
+                d = _json_loads(r["log_json"], None)
+                if isinstance(d, dict):
+                    d.setdefault("id", r["id"])
+                    d.setdefault("node_id", r["node_id"])
+                    d.setdefault("timestamp", r["created_at"])
+                    out.append(d)
+            return out
 
     # -------------------- Full-Text Search (FTS5 + CJK LIKE fallback) --------------------
     def search_fts(

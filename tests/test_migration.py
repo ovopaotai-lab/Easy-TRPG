@@ -87,7 +87,7 @@ class MigrationTests(unittest.TestCase):
                     "id": "chat_old1",
                     "project_id": "proj_legacy",
                     "title": "旧版黑塔探索",
-                    "variables": {"user": "旅人"},
+                    "variables": {"user": "调查员"},
                     "messages": [
                         {"id": "m1", "role": "user", "content": "查看黑塔大门", "images": [img_uri]},
                         {
@@ -130,6 +130,10 @@ class MigrationTests(unittest.TestCase):
         # FTS5 search finds migrated dialogue
         search_res = db.search_fts("符文")
         self.assertGreaterEqual(len(search_res["messages"]), 1)
+
+        # Persona table must not exist in 2.1 schema
+        tables = {r[0] for r in db._conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        self.assertNotIn("personas", tables)
 
     def test_real_personal_workbench_data_migrates_in_temp_sandbox(self) -> None:
         raw_env = os.environ.get("EASY_TRPG_MIGRATION_SAMPLE_DIR", "").strip()

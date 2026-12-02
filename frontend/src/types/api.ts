@@ -91,6 +91,9 @@ export interface UserSettings {
   worldbook_scan_depth: number;
   thinking_budget: number;
   auto_summarize: boolean;
+  auto_summarize_ratio?: number;
+  summarize_prompt?: string;
+  auto_optimize_game_cards?: boolean;
   kv_cache_mode: string;
   active_project_id: string;
   favorite_models: string[];
@@ -151,6 +154,204 @@ export interface DiceRollResult {
   tier: string;
   tier_label: string;
   hidden?: boolean;
+  game_difficulty?: string;
+  difficulty_mod?: number;
+  primary_attr?: string;
+  primary_rank?: string;
+  secondary_attr?: string;
+  ability_score?: number;
+  scene_mod?: number;
+  action_risk?: number;
+  success_prob?: number;
+  crit_success_prob?: number;
+  crit_fail_prob?: number;
+  factors?: string[];
+  silent_prose?: boolean;
+  formula_trace?: Record<string, any>;
+}
+
+export interface RuleStatDef {
+  key: string;
+  label: string;
+  kind: "resource" | "attribute" | "derived";
+  initial: string;
+  min: string;
+  max: string;
+  formula: string;
+  visible: boolean;
+  parse_patterns?: string[];
+}
+
+export interface RuleDifficultyDef {
+  name: string;
+  mod: number;
+  crit_s_delta: number;
+  crit_f_scale: number;
+  min_prob: number;
+  max_prob: number;
+}
+
+export interface RuleActionDomain {
+  attr: string;
+  aliases: string[];
+  keywords: string[];
+  base_risk: number;
+}
+
+export interface RuleModifierDef {
+  id: string;
+  name: string;
+  enabled: boolean;
+  exclusive_group: string;
+  condition: string;
+  delta: string;
+}
+
+export interface RuleStageFallback {
+  stage_keywords: string[];
+  primary_attr: string;
+  secondary_attr: string;
+  action_keywords?: string[];
+}
+
+export interface RuleTriggersConfig {
+  require_history: boolean;
+  setup_markers: string[];
+  meta_hints: string[];
+  skip_stages: string[];
+  passive_setup_hints: string[];
+  active_override_hints: string[];
+  settlement_stages: string[];
+  settlement_admin_hints: string[];
+  restricted_stages: string[];
+  restricted_active_hints: string[];
+  high_risk_keywords: string[];
+  high_risk_delta: number;
+  high_risk_cap: number;
+  low_risk_keywords: string[];
+  low_risk_delta: number;
+  low_risk_floor: number;
+  stage_choice_fallbacks: RuleStageFallback[];
+}
+
+export interface RuleFormulasConfig {
+  ability_score: string;
+  advantage: string;
+  success_prob: string;
+  crit_success_prob: string;
+  crit_fail_prob: string;
+}
+
+export interface RuleDirectiveConfig {
+  hidden: boolean;
+  silent_prose: boolean;
+  header: string;
+  anti_meta_rule: string;
+  tier_labels: Record<string, string>;
+  tier_descriptions: Record<string, string>;
+}
+
+export interface RuleEngineConfig {
+  version: number;
+  enabled: boolean;
+  stats_enabled: boolean;
+  judgment_enabled: boolean;
+  template_id: string;
+  dice_expression: string;
+  rank_scores: Record<string, number>;
+  stats: RuleStatDef[];
+  difficulties: RuleDifficultyDef[];
+  default_difficulty: string;
+  character_defaults: Array<{ aliases: string[]; attributes: Record<string, any> }>;
+  action_domains: RuleActionDomain[];
+  triggers: RuleTriggersConfig;
+  modifiers: RuleModifierDef[];
+  scene_mod_min: number;
+  scene_mod_max: number;
+  formulas: RuleFormulasConfig;
+  directive: RuleDirectiveConfig;
+}
+
+export interface RuleTemplateItem {
+  id: string;
+  name: string;
+  description: string;
+  rule_engine: RuleEngineConfig;
+}
+
+export interface SetupDeckFieldDef {
+  key: string;
+  label: string;
+  kind: "text" | "textarea" | "select";
+  default_value: string;
+  placeholder?: string;
+  options?: string[];
+}
+
+export interface SetupDeckOptionCard {
+  id: string;
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  description?: string;
+  avatar?: string;
+  avatar_fallback?: string;
+  attrs?: Array<{ label: string; value: string }>;
+  danger_accent?: boolean;
+  when?: Record<string, string | string[]>;
+  prompt_text: string;
+  custom_fields?: SetupDeckFieldDef[];
+}
+
+export interface SetupDeckSection {
+  id: string;
+  title: string;
+  subtitle?: string;
+  layout: "cards_2" | "cards_3" | "cards_4" | "pills" | "compact_grid" | "faction_toggle";
+  default_option_id: string;
+  when?: Record<string, string | string[]>;
+  options: SetupDeckOptionCard[];
+}
+
+export interface SetupDeckConfig {
+  version: number;
+  enabled: boolean;
+  template_id: string;
+  header: {
+    title: string;
+    subtitle: string;
+    cover_url: string;
+    badge: string;
+    tags: string[];
+    accent_danger_when?: Record<string, string | string[]>;
+  };
+  sections: SetupDeckSection[];
+  notes_enabled: boolean;
+  notes_label: string;
+  notes_placeholder: string;
+  notes_prompt_prefix: string;
+  prompt_template: string;
+  start_button_label: string;
+}
+
+export interface QuickReplyItem {
+  id?: string;
+  label: string;
+  content: string;
+  auto_send?: boolean;
+}
+
+export interface PromptVariableItem {
+  key: string;
+  label?: string;
+  default?: string;
+}
+
+export interface SetupDeckTemplateItem {
+  id: string;
+  name: string;
+  description: string;
+  setup_deck: SetupDeckConfig;
 }
 
 export interface MessageSwipe {
@@ -230,16 +431,23 @@ export interface ChatFull {
   model: string;
   active_node_id: string;
   summary: string;
+  summarized_count?: number;
   author_note: AuthorNote;
   group_config: GroupConfig;
-  persona_id: string;
   preset_id: string;
   variables: Record<string, any>;
+  chat_params?: Record<string, any>;
   active_state: GameState;
   chapters: Array<{ id: string; chapter_num: number; title: string; summary: string }>;
   messages: ChatMessage[];
   context_tokens_est?: number;
   max_context_tokens?: number;
+  context_clamped_by_engine?: boolean;
+  engine_max_context_tokens?: number;
+  auto_summarize_threshold_tokens?: number;
+  history_opt_enabled?: boolean;
+  history_opt_saved_tokens?: number;
+  history_opt_turns?: number;
   is_generating?: boolean;
   partial_text?: string;
   generating_status?: string;
@@ -291,9 +499,22 @@ export interface ProjectData {
   ui_modules: Array<Record<string, any>>;
   world_book: WorldbookEntry[];
   regex_scripts: Array<Record<string, any>>;
+  cg_book?: Array<Record<string, any>>;
+  guided_meta?: Record<string, any>;
+  rule_engine?: RuleEngineConfig;
+  setup_deck?: SetupDeckConfig;
   memory_palace: Array<{ title?: string; key?: string; content: string }>;
+  quick_replies?: Array<QuickReplyItem | string>;
+  prompt_variables?: PromptVariableItem[];
+  auto_summarize?: boolean;
+  auto_summarize_ratio?: number;
+  summarize_prompt?: string;
+  auto_optimize_history?: "inherit" | "on" | "off";
   use_global_params: boolean;
   completion_params: Record<string, any>;
+  max_context_turns?: number;
+  created_at?: number;
+  updated_at?: number;
 }
 
 export interface CharacterCard {
@@ -305,13 +526,6 @@ export interface CharacterCard {
   scenario?: string;
   first_mes?: string;
   tags?: string[];
-}
-
-export interface Persona {
-  id: string;
-  name: string;
-  description: string;
-  is_default: boolean;
 }
 
 export interface PromptPreset {
@@ -365,4 +579,42 @@ export interface HFDownloadTask {
   speed_mb_s: number;
   current_file: string;
   error: string;
+}
+
+export interface GalleryItem {
+  id: string;
+  filename: string;
+  folder: string;
+  media_type: "image" | "video";
+  url: string;
+  thumb_url: string;
+  width?: number;
+  height?: number;
+  size_bytes?: number;
+  created_at?: number;
+}
+
+export interface PromptLogEntry {
+  id?: number;
+  node_id?: string;
+  timestamp?: number;
+  model?: string;
+  estimated_context_tokens?: number;
+  immutable_prefix_tokens?: number;
+  history_turns_included?: number;
+  history_turns_total?: number;
+  summarized_count?: number;
+  completion_params?: Record<string, any>;
+  history_optimization?: {
+    enabled: boolean;
+    optimized_turns: number;
+    raw_history_tokens: number;
+    optimized_history_tokens: number;
+    saved_tokens: number;
+    kept_latest_full: boolean;
+  };
+  auto_dice_roll?: Record<string, any> | null;
+  triggered_worldbooks?: Array<{ name?: string; [key: string]: any }>;
+  applied_regex?: Array<any>;
+  assembled_messages?: Array<{ role: string; content: string }>;
 }

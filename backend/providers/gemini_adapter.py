@@ -102,15 +102,23 @@ def build_gemini_payload(
 
     gen_cfg: Dict[str, Any] = {
         "temperature": float(params.get("temperature") if params.get("temperature") is not None else 0.7),
-        "topP": float(params.get("top_p") if params.get("top_p") is not None else 0.9),
+        "topP": float(params.get("top_p") if params.get("top_p") is not None else 0.95),
         "topK": max(1, int(params.get("top_k") or 40)),
         "maxOutputTokens": int(params.get("max_tokens") or 8192),
     }
     if "2.5" in model.lower() or "3" in model.lower() or "thinking" in model.lower():
-        gen_cfg["thinkingConfig"] = {
-            "thinkingBudget": max(256, int(thinking_budget or 1024)) if think_enabled else 0,
-            "includeThoughts": bool(think_enabled),
-        }
+        if think_enabled:
+            gen_cfg["thinkingConfig"] = {
+                "thinkingBudget": max(256, int(thinking_budget or 1024)),
+                "includeThoughts": True,
+            }
+        else:
+            # Gemini 2.5 Pro rejects thinkingBudget == 0 with HTTP 400
+            off_budget = 128 if "2.5-pro" in model.lower() else 0
+            gen_cfg["thinkingConfig"] = {
+                "thinkingBudget": off_budget,
+                "includeThoughts": False,
+            }
 
     body: Dict[str, Any] = {
         "contents": contents,

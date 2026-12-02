@@ -21,11 +21,12 @@ from backend.engines.hardware import (
 )
 from backend.engines.process_guard import (
     is_port_free,
-    kill_processes_by_image_name,
     linux_pdeathsig_preexec,
     pick_available_port,
     read_log_tail,
     register_spawned_engine_proc,
+    terminate_listener_on_port_sync,
+    terminate_process_tree_sync,
 )
 
 logger = logging.getLogger("easy_trpg.llama")
@@ -228,14 +229,11 @@ def build_adaptive_llama_launch_plan(
         "--no-reasoning-preserve",
         "--cache-ram", str(cache_ram_mib),
         "--threads-http", str(http_threads),
-        "--repeat-penalty", "1.03",
-        "--repeat-last-n", "1024",
-        "--presence-penalty", "0.10",
+        "--repeat-penalty", "1.0",
+        "--repeat-last-n", "64",
+        "--presence-penalty", "0.0",
         "--frequency-penalty", "0.0",
-        "--dry-multiplier", "0.8",
-        "--dry-base", "1.75",
-        "--dry-allowed-length", "2",
-        "--dry-penalty-last-n", "1024",
+        "--dry-multiplier", "0.0",
     ]
     if eff_par > 1:
         cmd.append("-kvu")
@@ -305,13 +303,17 @@ def translate_llama_crash(returncode: Optional[int], log_tail: str) -> Dict[str,
     }
 
 
-def kill_llama_server() -> None:
+def has_active_llama_engine() -> bool:
+    return bool((ACTIVE_LLAMA_PROC is not None and ACTIVE_LLAMA_PROC.poll() is None) or ACTIVE_LLAMA_MODEL)
+
+
+def kill_llama_server(*, include_orphan: bool = False) -> None:
     global ACTIVE_LLAMA_MODEL, ACTIVE_LLAMA_CTX, ACTIVE_LLAMA_PROC
     if ACTIVE_LLAMA_PROC is not None:
-        from backend.engines.process_guard import terminate_process_tree_sync
         terminate_process_tree_sync(ACTIVE_LLAMA_PROC)
         ACTIVE_LLAMA_PROC = None
-    kill_processes_by_image_name(("llama-server.exe", "llama-server"))
+    elif include_orphan:
+        terminate_listener_on_port_sync(ACTIVE_LLAMA_PORT, ("llama-server", "llama-server.exe"))
     ACTIVE_LLAMA_MODEL = ""
     ACTIVE_LLAMA_CTX = 0
 
@@ -353,18 +355,41 @@ async def ensure_llama_ready(
     gguf_key = f"{gguf_p}::{gguf_p.stat().st_size}"
     min_pool = (slot_ctx_tokens * req_parallel) if (slot_ctx_tokens > 0 and req_parallel > 1) else slot_ctx_tokens
 
-    if ACTIVE_LLAMA_MODEL == gguf_key and ACTIVE_LLAMA_PARALLEL == req_parallel and ACTIVE_LLAMA_CTX >= min_pool:
-        try:
-            async with httpx.AsyncClient(trust_env=False, timeout=2.0) as client:
-                r = await client.get(f"http://127.0.0.1:{ACTIVE_LLAMA_PORT}/health")
-                if r.status_code == 200:
+    if (
+        ACTIVE_LLAMA_MODEL == gguf_key
+        and ACTIVE_LLAMA_PARALLEL == req_parallel
+        and ACTIVE_LLAMA_CTX >= min_pool
+        and (ACTIVE_LLAMA_PROC is None or ACTIVE_LLAMA_PROC.poll() is None)
+    ):
+        for attempt in range(2):
+            try:
+                async with httpx.AsyncClient(trust_env=False, timeout=6.0) as client:
+                    r = await client.get(f"http://127.0.0.1:{ACTIVE_LLAMA_PORT}/health")
+                    if r.status_code in (200, 503):
+                        local_meta["base_url"] = f"http://127.0.0.1:{ACTIVE_LLAMA_PORT}/v1"
+                        return None
+            except httpx.TimeoutException:
+                proc_alive = (
+                    (ACTIVE_LLAMA_PROC is not None and ACTIVE_LLAMA_PROC.poll() is None)
+                    or (ACTIVE_LLAMA_PROC is None and not is_port_free(ACTIVE_LLAMA_PORT))
+                )
+                if proc_alive:
+                    logger.warning(
+                        "llama-server on port %s busy during health probe; reusing without restart",
+                        ACTIVE_LLAMA_PORT,
+                    )
                     local_meta["base_url"] = f"http://127.0.0.1:{ACTIVE_LLAMA_PORT}/v1"
                     return None
-        except Exception:
-            pass
+            except httpx.ConnectError:
+                if attempt == 0:
+                    await asyncio.sleep(0.4)
+                    continue
+            except Exception:
+                break
 
-    await asyncio.to_thread(kill_llama_server)
-    await asyncio.sleep(0.8)
+    if ACTIVE_LLAMA_PROC is not None or bool(ACTIVE_LLAMA_MODEL):
+        await asyncio.to_thread(kill_llama_server, include_orphan=bool(ACTIVE_LLAMA_MODEL))
+        await asyncio.sleep(0.8)
 
     port = pick_available_port(11435, range(11435, 11460))
     ACTIVE_LLAMA_PORT = port

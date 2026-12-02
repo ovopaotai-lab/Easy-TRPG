@@ -14,6 +14,14 @@ from fastapi.staticfiles import StaticFiles
 from backend.api import ai_tools, auth, cards, chats, gallery, models, projects, settings, system, trpg
 from backend.config import APP_VERSION, STATIC_DIR, configure_logging
 from backend.core.auth import ensure_user_workspace
+from backend.core.network import (
+    NETWORK_GATE_COOKIE,
+    get_request_client_scope,
+    load_network_config,
+    render_remote_gate_html,
+    stop_quick_tunnel,
+    verify_gate_cookie_token,
+)
 from backend.core.security import is_same_origin_request
 from backend.engines.supervisor import shutdown_local_engines
 from backend.providers.base import close_http_clients
@@ -32,6 +40,7 @@ async def _app_lifespan(_app: FastAPI):
     chats.ACTIVE_PARTIAL_TEXT.clear()
     await close_http_clients()
     await shutdown_local_engines()
+    stop_quick_tunnel()
 
 
 def create_app() -> FastAPI:
@@ -43,6 +52,28 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def security_and_cache_middleware(request: Request, call_next):
         path = request.url.path
+        if not path.startswith("/static/"):
+            scope, _ = get_request_client_scope(request)
+            net_cfg = load_network_config()
+            mode = net_cfg.get("access_mode", "lan")
+            if mode == "local" and scope != "local":
+                return JSONResponse(status_code=403, content={"detail": "当前仅限本机访问，已拒绝远程请求"})
+            if mode == "lan" and scope == "public":
+                return JSONResponse(status_code=403, content={"detail": "当前仅开放局域网，已拦截公网访问"})
+            if (
+                path not in ("/api/network/unlock", "/api/network/gate_status")
+                and scope != "local"
+                and net_cfg.get("require_remote_auth")
+                and net_cfg.get("access_passcode_hash")
+            ):
+                token = request.cookies.get(NETWORK_GATE_COOKIE)
+                if not verify_gate_cookie_token(token, net_cfg):
+                    if path.startswith("/api/"):
+                        return JSONResponse(
+                            status_code=401,
+                            content={"detail": "需要访问口令", "code": "NETWORK_AUTH_REQUIRED"},
+                        )
+                    return HTMLResponse(content=render_remote_gate_html(), status_code=401)
         if request.method.upper() in ("POST", "PUT", "DELETE", "PATCH") and path.startswith("/api/"):
             if not is_same_origin_request(request):
                 return JSONResponse(status_code=403, content={"detail": "跨站请求已被拦截 (CSRF)"})

@@ -8,6 +8,8 @@ export function OnboardingWizard() {
     hardware,
     providerPresets,
     exploreApps,
+    lang,
+    setLang,
     dismissOnboarding,
     saveSettingsPatch,
     refreshModels,
@@ -15,6 +17,7 @@ export function OnboardingWizard() {
     setTab,
     notify,
   } = useAppStore();
+  const isEn = lang === "en-US";
 
   const [step, setStep] = useState<1 | 2>(1);
   const [brainMode, setBrainMode] = useState<"local" | "api">(
@@ -40,7 +43,7 @@ export function OnboardingWizard() {
 
   const handleTestAndSaveApi = async () => {
     if (!apiKey.trim() && protocol !== "ollama") {
-      notify("请填写 API Key");
+      notify(isEn ? "Enter API Key" : "请填写 API Key");
       return;
     }
     setTesting(true);
@@ -64,13 +67,13 @@ export function OnboardingWizard() {
           onboarding_completed: true,
         });
         await refreshModels();
-        setTestResult(`连接成功 (${res.first_token_ms}ms)`);
+        setTestResult(isEn ? `Connected (${res.first_token_ms}ms)` : `连接成功 (${res.first_token_ms}ms)`);
         setStep(2);
       } else {
-        setTestResult(`连接失败: ${res.error}`);
+        setTestResult(`${isEn ? "Failed" : "连接失败"}: ${res.error}`);
       }
     } catch (err: any) {
-      setTestResult(`异常: ${err?.message || err}`);
+      setTestResult(`${isEn ? "Error" : "异常"}: ${err?.message || err}`);
     } finally {
       setTesting(false);
     }
@@ -87,10 +90,10 @@ export function OnboardingWizard() {
         low_spec_mode: hardware.low_spec_recommended ? "on" : "auto",
         onboarding_completed: true,
       });
-      notify("已开始后台下载推荐模型，可在「模型」页查看进度");
+      notify(isEn ? "Download started in Models tab" : "已开始后台下载推荐模型，可在「模型」页查看进度");
       setStep(2);
     } catch (err: any) {
-      notify(err?.message || "启动下载失败");
+      notify(err?.message || (isEn ? "Download failed" : "启动下载失败"));
     }
   };
 
@@ -104,17 +107,33 @@ export function OnboardingWizard() {
           <div className="flex items-center gap-2">
             <Sparkles className="h-5 w-5" style={{ color: "var(--accent)" }} />
             <h2 className="text-base font-semibold">
-              {step === 1 ? "第 1 步 · 选择 AI 大脑" : "第 2 步 · 挑个剧本开玩"}
+              {step === 1
+                ? isEn
+                  ? "Step 1 · Choose AI Engine"
+                  : "第 1 步 · 选择 AI 大脑"
+                : isEn
+                ? "Step 2 · Pick a Game Card"
+                : "第 2 步 · 挑个剧本开玩"}
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={dismissOnboarding}
-            className="rounded-lg p-1 text-xs hover:opacity-80"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void setLang(isEn ? "zh-CN" : "en-US")}
+              className="rounded-lg border px-2 py-1 text-[11px] font-medium hover:opacity-80"
+              style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
+            >
+              {isEn ? "中文" : "EN"}
+            </button>
+            <button
+              type="button"
+              onClick={dismissOnboarding}
+              className="rounded-lg p-1 text-xs hover:opacity-80"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {step === 1 ? (
@@ -127,14 +146,14 @@ export function OnboardingWizard() {
                 <div className="flex items-center gap-2">
                   <Cpu className="h-4 w-4" style={{ color: "var(--accent)" }} />
                   <span>
-                    {hardware.gpu_name} · 显存 {Math.round(hardware.vram_total_mib / 1024)}G · 内存 {hardware.ram_total_gib}G
+                    {hardware.gpu_name} · VRAM {Math.round(hardware.vram_total_mib / 1024)}G · RAM {hardware.ram_total_gib}G
                   </span>
                 </div>
                 <span
                   className="rounded-full px-2.5 py-0.5 font-medium"
                   style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
                 >
-                  {hardware.tier_label} {hardware.low_spec_recommended ? "· 低配适配" : ""}
+                  {hardware.tier_label} {hardware.low_spec_recommended ? (isEn ? "· Low-Spec Mode" : "· 低配适配") : ""}
                 </span>
               </div>
             )}
@@ -151,10 +170,10 @@ export function OnboardingWizard() {
               >
                 <div className="flex items-center gap-2 text-sm font-medium">
                   <Download className="h-4 w-4" style={{ color: "var(--accent)" }} />
-                  本地免费跑
+                  {isEn ? "Local Model" : "本地免费跑"}
                 </div>
                 <p className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
-                  断网可用 · 零费用 · 隐私本地
+                  {isEn ? "Offline · Free · Private" : "断网可用 · 零费用 · 隐私本地"}
                 </p>
               </button>
               <button
@@ -168,10 +187,10 @@ export function OnboardingWizard() {
               >
                 <div className="flex items-center gap-2 text-sm font-medium">
                   <Globe className="h-4 w-4" style={{ color: "var(--accent)" }} />
-                  在线 API 秒玩
+                  {isEn ? "Online API" : "在线 API 秒玩"}
                 </div>
                 <p className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
-                  不吃显卡 · 轻薄本首选
+                  {isEn ? "Zero VRAM · Instant Setup" : "不吃显卡 · 轻薄本首选"}
                 </p>
               </button>
             </div>
@@ -182,10 +201,10 @@ export function OnboardingWizard() {
                 style={{ borderColor: "var(--border-subtle)", background: "var(--bg-elevated)" }}
               >
                 <div className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                  为当前配置智能匹配的唯一最佳模型：
+                  {isEn ? "Recommended local model for this hardware:" : "为当前配置智能匹配的唯一最佳模型："}
                 </div>
                 <div className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
-                  {hardware?.recommended_preset_label || "Qwen3-8B (Q4_K_M · 不推荐，建议在线 API)"}
+                  {hardware?.recommended_preset_label || "Qwen3-8B (Q4_K_M)"}
                 </div>
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button
@@ -194,7 +213,7 @@ export function OnboardingWizard() {
                     className="rounded-lg px-4 py-2 text-xs font-medium"
                     style={{ background: "var(--accent)", color: "var(--accent-fg)" }}
                   >
-                    一键下载并继续
+                    {isEn ? "Download & Continue" : "一键下载并继续"}
                   </button>
                   <button
                     type="button"
@@ -205,7 +224,7 @@ export function OnboardingWizard() {
                     className="rounded-lg border px-3 py-2 text-xs"
                     style={{ borderColor: "var(--border-strong)", color: "var(--text-secondary)" }}
                   >
-                    去选其他模型 / 已有 GGUF
+                    {isEn ? "Other Models / Local GGUF" : "去选其他模型 / 已有 GGUF"}
                   </button>
                 </div>
               </div>
@@ -235,7 +254,7 @@ export function OnboardingWizard() {
                   <input
                     value={apiModel}
                     onChange={(e) => setApiModel(e.target.value)}
-                    placeholder="模型名 (如 deepseek-chat)"
+                    placeholder={isEn ? "Model ID (e.g. deepseek-chat)" : "模型名 (如 deepseek-chat)"}
                     className="rounded-lg border px-3 py-2 text-xs outline-none"
                     style={{ borderColor: "var(--border-subtle)", background: "var(--bg-input)", color: "var(--text-primary)" }}
                   />
@@ -243,7 +262,7 @@ export function OnboardingWizard() {
                     type="password"
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
-                    placeholder="粘贴 API Key (sk-...)"
+                    placeholder={isEn ? "Paste API Key (sk-...)" : "粘贴 API Key (sk-...)"}
                     className="rounded-lg border px-3 py-2 text-xs outline-none"
                     style={{ borderColor: "var(--border-subtle)", background: "var(--bg-input)", color: "var(--text-primary)" }}
                   />
@@ -251,7 +270,7 @@ export function OnboardingWizard() {
                 <input
                   value={baseUrl}
                   onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder="接口地址"
+                  placeholder={isEn ? "API Base URL" : "接口地址"}
                   className="w-full rounded-lg border px-3 py-2 text-xs outline-none"
                   style={{ borderColor: "var(--border-subtle)", background: "var(--bg-input)", color: "var(--text-primary)" }}
                 />
@@ -266,7 +285,7 @@ export function OnboardingWizard() {
                     className="rounded-lg px-4 py-2 text-xs font-medium disabled:opacity-50"
                     style={{ background: "var(--accent)", color: "var(--accent-fg)" }}
                   >
-                    {testing ? "测试中..." : "测通并进入下一步"}
+                    {testing ? (isEn ? "Testing..." : "测试中...") : isEn ? "Test & Continue" : "测通并进入下一步"}
                   </button>
                 </div>
               </div>
@@ -302,7 +321,7 @@ export function OnboardingWizard() {
                     style={{ background: "var(--accent)", color: "var(--accent-fg)" }}
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    立刻开团
+                    {isEn ? "Start Playing" : "立刻开团"}
                   </button>
                 </div>
               ))}
@@ -314,7 +333,7 @@ export function OnboardingWizard() {
                 className="text-xs px-3 py-1.5 rounded-lg border"
                 style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
               >
-                跳过，直接用默认极速跑团
+                {isEn ? "Skip, use Fast TRPG" : "跳过，直接用默认极速跑团"}
               </button>
             </div>
           </div>

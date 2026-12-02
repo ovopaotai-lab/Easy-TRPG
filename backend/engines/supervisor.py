@@ -15,8 +15,17 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 
 from backend.config import CUSTOM_PATHS_FILE, MODEL_DIR, MODELS_DIR, atomic_write_json
-from backend.engines.llama_manager import ensure_llama_ready, find_llama_server_exe, kill_llama_server
-from backend.engines.strata_manager import ensure_strata_ready, kill_strata_server
+from backend.engines.llama_manager import (
+    ensure_llama_ready,
+    find_llama_server_exe,
+    has_active_llama_engine,
+    kill_llama_server,
+)
+from backend.engines.strata_manager import (
+    ensure_strata_ready,
+    has_active_strata_engine,
+    kill_strata_server,
+)
 
 logger = logging.getLogger("easy_trpg.supervisor")
 
@@ -290,10 +299,12 @@ async def ensure_local_engine_ready(
         engine = str(local_meta.get("engine") or "llama").lower()
         low_spec = str((settings or {}).get("low_spec_mode") or "auto").lower()
         if engine == "strata":
-            await asyncio.to_thread(kill_llama_server)
+            if has_active_llama_engine():
+                await asyncio.to_thread(kill_llama_server, include_orphan=True)
             return await ensure_strata_ready(model_id, local_meta, status_callback=status_callback)
         else:
-            await asyncio.to_thread(kill_strata_server)
+            if has_active_strata_engine():
+                await asyncio.to_thread(kill_strata_server, include_orphan=True)
             return await ensure_llama_ready(
                 model_id,
                 local_meta,
@@ -304,9 +315,9 @@ async def ensure_local_engine_ready(
             )
 
 
-async def shutdown_local_engines() -> None:
-    await asyncio.to_thread(kill_llama_server)
-    await asyncio.to_thread(kill_strata_server)
+async def shutdown_local_engines(include_orphans: bool = False) -> None:
+    await asyncio.to_thread(kill_llama_server, include_orphan=include_orphans)
+    await asyncio.to_thread(kill_strata_server, include_orphan=include_orphans)
 
 
 def build_hf_catalog_with_status(custom_paths: Optional[List[str]] = None) -> List[Dict[str, Any]]:

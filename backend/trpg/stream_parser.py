@@ -16,16 +16,33 @@ _MEMORY_RE = re.compile(r"<memory>[\s\S]*?</memory>", re.IGNORECASE)
 _STATUS_RE = re.compile(r"<status(?:\s+[^>]*)?>[\s\S]*?</status>|＜status＞[\s\S]*?＜/status＞", re.IGNORECASE)
 _CHOICE_LINE_RE = re.compile(r"^\s*([1-9])[\.、．\)]\s+(.+)$")
 _DICE_HINT_RE = re.compile(r"[【\[]\s*🎲\s*([^】\]]+)[】\]]")
+_META_CHOICE_RE = re.compile(
+    r"^(?:[【\[\s*]*)(?:自定义行动|自由行动|自由输入|Custom Action|Free Action)|你可以无视以上建议|自行输入任何指令|ignore the suggestions above|enter your own action",
+    re.IGNORECASE,
+)
+_CLOSING_DETAILS_RE = re.compile(r"^\s*</details>\s*$", re.IGNORECASE)
+_SYSTEM_HINT_BANNER_LINE_RE = re.compile(
+    r"^[ \t]*(?:>[ \t]*)?(?:\*{1,2})?[【\[](?:系统提示|系统播报|系统公告|GM提示|主持人提示|System Notice|System Prompt|GM Notice|GM Hint)\s*[：:][^\n\]】]*(?:[】\]](?:\*{1,2})?)?[ \t]*$",
+    re.MULTILINE | re.IGNORECASE,
+)
+_SYSTEM_HINT_BANNER_INLINE_RE = re.compile(
+    r"[【\[](?:系统提示|系统播报|系统公告|GM提示|主持人提示|System Notice|System Prompt|GM Notice|GM Hint)\s*[：:][^\n\]】]*[】\]]",
+    re.IGNORECASE,
+)
 
 
 def strip_distilled_artifact_tags(text: str) -> str:
-    return _ARTIFACT_TAG_RE.sub("", text or "")
+    cleaned = _ARTIFACT_TAG_RE.sub("", text or "")
+    cleaned = _SYSTEM_HINT_BANNER_LINE_RE.sub("", cleaned)
+    cleaned = _SYSTEM_HINT_BANNER_INLINE_RE.sub("", cleaned)
+    return re.sub(r"\n{3,}", "\n\n", cleaned)
 
 
 def strip_thinking_blocks(text: str) -> str:
     if not text:
         return ""
     cleaned = _THINK_RE.sub("", text)
+    cleaned = re.sub(r"<think(?:ing)?>[\s\S]*$", "", cleaned, flags=re.I)
     if re.search(r"</think(?:ing)?>", cleaned, re.I) and not re.search(r"<think(?:ing)?>", cleaned, re.I):
         cleaned = re.split(r"</think(?:ing)?>", cleaned, maxsplit=1, flags=re.I)[-1]
     return cleaned.strip()
@@ -79,9 +96,14 @@ def extract_action_choices(text: str) -> List[Dict[str, Any]]:
     lines = clean.splitlines()
     choices: List[Dict[str, Any]] = []
     for ln in reversed(lines):
+        stripped = ln.strip()
         m = _CHOICE_LINE_RE.match(ln)
         if m:
             raw_opt = m.group(2).strip()
+            if _META_CHOICE_RE.search(raw_opt):
+                if not choices:
+                    continue
+                break
             dm = _DICE_HINT_RE.search(raw_opt)
             choices.append(
                 {
@@ -90,9 +112,13 @@ def extract_action_choices(text: str) -> List[Dict[str, Any]]:
                     "dice_skill": dm.group(1).strip() if dm else "",
                 }
             )
-        elif choices:
+        elif not choices:
+            if not stripped or _CLOSING_DETAILS_RE.match(stripped) or _META_CHOICE_RE.search(stripped):
+                continue
+            break
+        else:
             # Stop once we pass above the contiguous trailing option block
-            if ln.strip() and not re.search(r"你打算怎么做|接下来|你的选择", ln):
+            if stripped and not re.search(r"你打算怎么做|接下来|你的选择|what do you do|recommended actions|your next move", ln, re.IGNORECASE):
                 break
     choices.reverse()
     return choices

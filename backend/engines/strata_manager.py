@@ -16,11 +16,13 @@ import httpx
 from backend.config import BASE_DIR, ENGINE_LOGS_DIR, atomic_write_json
 from backend.engines.hardware import detect_free_ram_gib, get_hardware_snapshot_sync
 from backend.engines.process_guard import (
-    kill_processes_by_image_name,
+    is_port_free,
     linux_pdeathsig_preexec,
     pick_available_port,
     read_log_tail,
     register_spawned_engine_proc,
+    terminate_listener_on_port_sync,
+    terminate_process_tree_sync,
 )
 
 logger = logging.getLogger("easy_trpg.strata")
@@ -30,13 +32,17 @@ ACTIVE_STRATA_MODEL: str = ""
 ACTIVE_STRATA_PROC: Optional[subprocess.Popen] = None
 
 
-def kill_strata_server() -> None:
+def has_active_strata_engine() -> bool:
+    return bool((ACTIVE_STRATA_PROC is not None and ACTIVE_STRATA_PROC.poll() is None) or ACTIVE_STRATA_MODEL)
+
+
+def kill_strata_server(*, include_orphan: bool = False) -> None:
     global ACTIVE_STRATA_MODEL, ACTIVE_STRATA_PROC
     if ACTIVE_STRATA_PROC is not None:
-        from backend.engines.process_guard import terminate_process_tree_sync
         terminate_process_tree_sync(ACTIVE_STRATA_PROC)
         ACTIVE_STRATA_PROC = None
-    kill_processes_by_image_name(("strata.exe", "strata-vision.exe", "strata"))
+    elif include_orphan:
+        terminate_listener_on_port_sync(ACTIVE_STRATA_PORT, ("strata", "serve.server", "strata.exe"))
     ACTIVE_STRATA_MODEL = ""
 
 
@@ -384,30 +390,57 @@ async def ensure_strata_ready(
     resolved_gguf = gguf_p.resolve()
     gguf_key = f"{resolved_gguf}::{resolved_gguf.stat().st_size}"
     expected_model = str(local_meta.get("upstream_model") or local_meta.get("id") or "")
+    exp_low = expected_model.lower()
+    clean_stem = re.sub(r"-\d{5}-of-\d{5}$", "", gguf_p.stem, flags=re.I).lower()
+    orphan_diff_model = False
 
     # Reuse live Strata server when the same model is already resident in memory/VRAM
     if ACTIVE_STRATA_MODEL == gguf_key and (ACTIVE_STRATA_PROC is None or ACTIVE_STRATA_PROC.poll() is None):
-        try:
-            async with httpx.AsyncClient(trust_env=False, timeout=2.5) as client:
-                r = await client.get(f"http://127.0.0.1:{ACTIVE_STRATA_PORT}/v1/models")
-                if r.status_code == 200:
+        for attempt in range(2):
+            try:
+                async with httpx.AsyncClient(trust_env=False, timeout=6.0) as client:
+                    r = await client.get(f"http://127.0.0.1:{ACTIVE_STRATA_PORT}/v1/models")
+                    if r.status_code == 200:
+                        local_meta["base_url"] = f"http://127.0.0.1:{ACTIVE_STRATA_PORT}/v1"
+                        return None
+            except httpx.TimeoutException:
+                proc_alive = (
+                    (ACTIVE_STRATA_PROC is not None and ACTIVE_STRATA_PROC.poll() is None)
+                    or (ACTIVE_STRATA_PROC is None and not is_port_free(ACTIVE_STRATA_PORT))
+                )
+                if proc_alive:
+                    logger.warning(
+                        "Strata on port %s busy during health probe; reusing without restart",
+                        ACTIVE_STRATA_PORT,
+                    )
                     local_meta["base_url"] = f"http://127.0.0.1:{ACTIVE_STRATA_PORT}/v1"
                     return None
-        except Exception:
-            pass
+            except httpx.ConnectError:
+                if attempt == 0:
+                    await asyncio.sleep(0.4)
+                    continue
+            except Exception:
+                break
     elif not ACTIVE_STRATA_MODEL:
         # Adopt an orphan Strata server matching the target model (e.g. after Easy-TRPG server restart)
         try:
-            async with httpx.AsyncClient(trust_env=False, timeout=2.0) as client:
+            async with httpx.AsyncClient(trust_env=False, timeout=6.0) as client:
                 r = await client.get(f"http://127.0.0.1:{ACTIVE_STRATA_PORT}/v1/models")
                 if r.status_code == 200:
                     data = r.json() if r.headers.get("content-type", "").lower().startswith("application/json") else {}
                     ids = [str(m.get("id") or "") for m in (data.get("data") or []) if isinstance(m, dict)]
-                    exp_low = expected_model.lower()
-                    if any(mid.lower() == exp_low or (exp_low and exp_low in mid.lower()) for mid in ids):
+                    matched = any(
+                        mid.lower() == exp_low
+                        or (exp_low and (exp_low in mid.lower() or mid.lower() in exp_low))
+                        or (clean_stem and clean_stem in mid.lower())
+                        for mid in ids
+                    )
+                    if matched:
                         ACTIVE_STRATA_MODEL = gguf_key
                         local_meta["base_url"] = f"http://127.0.0.1:{ACTIVE_STRATA_PORT}/v1"
                         return None
+                    if ids:
+                        orphan_diff_model = True
         except Exception:
             pass
 
@@ -417,9 +450,14 @@ async def ensure_strata_ready(
     if pack_err is not None:
         return pack_err
 
-    # Kill any previous Strata instance BEFORE choosing a port so 8080 is reclaimed cleanly
-    await asyncio.to_thread(kill_strata_server)
-    await asyncio.sleep(0.8)
+    # Stop only our managed Strata instance (or a verified different-model orphan on our managed port)
+    should_cleanup_prev = bool(ACTIVE_STRATA_PROC is not None or ACTIVE_STRATA_MODEL or orphan_diff_model)
+    if should_cleanup_prev:
+        await asyncio.to_thread(
+            kill_strata_server,
+            include_orphan=bool(ACTIVE_STRATA_MODEL or orphan_diff_model),
+        )
+        await asyncio.sleep(0.8)
 
     port = pick_available_port(8080, range(8080, 8110))
     ACTIVE_STRATA_PORT = port
@@ -515,7 +553,7 @@ async def ensure_strata_ready(
             except Exception:
                 pass
 
-        await asyncio.to_thread(kill_strata_server)
+        await asyncio.to_thread(kill_strata_server, include_orphan=False)
         if not crashed:
             last_crash = translate_strata_crash(-1, "启动超时", hw)
             break

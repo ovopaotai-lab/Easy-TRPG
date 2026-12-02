@@ -8,9 +8,16 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+import httpx
+from fastapi.testclient import TestClient
+
+import backend.engines.llama_manager as llama_manager
+import backend.engines.process_guard as process_guard
 import backend.engines.strata_manager as strata_manager
+import backend.engines.supervisor as supervisor
+from backend.app import create_app
 from backend.engines.hardware import classify_hardware_tier, run_preflight_checks_sync
 from backend.engines.strata_manager import _build_strata_config_sync, ensure_strata_ready, translate_strata_crash
 from backend.providers.router import stream_via_endpoint
@@ -162,6 +169,92 @@ class EngineResilienceTests(unittest.TestCase):
 
         self.assertEqual(captured["base_url"], "http://127.0.0.1:8081/v1")
         self.assertEqual(ep["base_url"], "http://127.0.0.1:8081/v1")
+
+    def test_shutdown_local_engines_sync_never_runs_global_image_kill(self) -> None:
+        with process_guard._PROCS_LOCK:
+            saved_procs = list(process_guard._SPAWNED_PROCS)
+            process_guard._SPAWNED_PROCS.clear()
+        try:
+            with patch.object(process_guard, "kill_processes_by_image_name") as mock_im_kill, \
+                 patch.object(process_guard.subprocess, "run") as mock_run:
+                process_guard.shutdown_local_engines_sync()
+            mock_im_kill.assert_not_called()
+            mock_run.assert_not_called()
+        finally:
+            with process_guard._PROCS_LOCK:
+                process_guard._SPAWNED_PROCS[:] = saved_procs
+
+    def test_app_lifespan_shutdown_never_kills_external_engines(self) -> None:
+        with patch("backend.app.ensure_user_workspace"), \
+             patch.object(strata_manager, "ACTIVE_STRATA_PROC", None), \
+             patch.object(strata_manager, "ACTIVE_STRATA_MODEL", ""), \
+             patch.object(llama_manager, "ACTIVE_LLAMA_PROC", None), \
+             patch.object(llama_manager, "ACTIVE_LLAMA_MODEL", ""), \
+             patch.object(process_guard, "kill_processes_by_image_name") as mock_im_kill, \
+             patch.object(strata_manager, "terminate_listener_on_port_sync") as mock_strata_port_kill, \
+             patch.object(llama_manager, "terminate_listener_on_port_sync") as mock_llama_port_kill, \
+             patch.object(strata_manager, "terminate_process_tree_sync") as mock_strata_proc_kill, \
+             patch.object(llama_manager, "terminate_process_tree_sync") as mock_llama_proc_kill:
+            with TestClient(create_app()):
+                pass
+
+        mock_im_kill.assert_not_called()
+        mock_strata_port_kill.assert_not_called()
+        mock_llama_port_kill.assert_not_called()
+        mock_strata_proc_kill.assert_not_called()
+        mock_llama_proc_kill.assert_not_called()
+
+    def test_strata_reuses_busy_alive_proc_on_probe_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            gguf = root / "models" / "Dongfangshuo-Qwen3.8-Flash-Next-NSFW-IQ3_XXS-00001-of-00002.gguf"
+            gguf.parent.mkdir(parents=True, exist_ok=True)
+            gguf.write_bytes(b"GGUF_TEST_HDR")
+            strata_root = root / "engine" / "strata"
+            (strata_root / "serve").mkdir(parents=True, exist_ok=True)
+            (strata_root / "serve" / "server.py").write_text("# stub", encoding="utf-8")
+
+            gguf_key = f"{gguf.resolve()}::{gguf.stat().st_size}"
+            meta = {"id": "local/Dongfangshuo", "upstream_model": "Dongfangshuo", "gguf_path": str(gguf)}
+            alive_proc = SimpleNamespace(poll=lambda: None, pid=99999)
+
+            class _TimeoutClient:
+                def __init__(self, *args, **kwargs) -> None:
+                    pass
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *args) -> None:
+                    pass
+
+                async def get(self, url: str):
+                    raise httpx.ReadTimeout("busy prefill")
+
+            hw = {"has_nvidia": True, "driver_num": 610.88, "ram_total_gib": 62, "vram_total_mib": 32607, "vram_free_mib": 28000}
+            with patch.object(strata_manager, "BASE_DIR", root), \
+                 patch.object(strata_manager, "ACTIVE_STRATA_MODEL", gguf_key), \
+                 patch.object(strata_manager, "ACTIVE_STRATA_PORT", 8084), \
+                 patch.object(strata_manager, "ACTIVE_STRATA_PROC", alive_proc), \
+                 patch.object(strata_manager, "get_hardware_snapshot_sync", return_value=hw), \
+                 patch.object(strata_manager, "kill_strata_server") as mock_kill, \
+                 patch("backend.engines.strata_manager.httpx.AsyncClient", _TimeoutClient):
+                res = asyncio.run(ensure_strata_ready("local/Dongfangshuo", meta))
+
+            self.assertIsNone(res)
+            self.assertEqual(meta["base_url"], "http://127.0.0.1:8084/v1")
+            mock_kill.assert_not_called()
+
+    def test_supervisor_strata_turn_skips_llama_kill_when_idle(self) -> None:
+        meta = {"id": "local/Flash", "engine": "strata", "gguf_path": "unused.gguf"}
+        with patch.object(supervisor, "has_active_llama_engine", return_value=False), \
+             patch.object(supervisor, "kill_llama_server") as mock_kill_llama, \
+             patch.object(supervisor, "ensure_strata_ready", new=AsyncMock(return_value=None)) as mock_ensure_strata:
+            res = asyncio.run(supervisor.ensure_local_engine_ready("local/Flash", meta))
+
+        self.assertIsNone(res)
+        mock_kill_llama.assert_not_called()
+        mock_ensure_strata.assert_awaited_once()
 
 
 if __name__ == "__main__":

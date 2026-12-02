@@ -286,17 +286,6 @@ def migrate_v1_directory_into_db(
             except Exception as exc:
                 logger.warning("Chat migration warning (%s): %s", cf.name, exc)
 
-    # Seed default persona & default presets if empty
-    if not db.list_personas():
-        db.save_persona(
-            {
-                "id": "persona_default",
-                "name": "旅人",
-                "description": "随剧本世界观自适应身份的主角。",
-                "is_default": True,
-            }
-        )
-
     db.set_meta("migrated_v1", "1")
     logger.info("Workspace %s v1->v2 migration complete: %s", db.username, counts)
     return counts

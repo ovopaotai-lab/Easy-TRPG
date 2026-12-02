@@ -242,10 +242,14 @@ def is_same_origin_request(request: Request) -> bool:
             req_host = raw_host_hdr.split(":")[0].strip().lower()
 
     if src_host == req_host:
-        if req_port is not None and src_port != req_port and src_host not in _LOOPBACK_HOSTS:
+        has_fwd_proto = bool((request.headers.get("x-forwarded-proto") or "").strip())
+        if req_port is not None and src_port != req_port and src_host not in _LOOPBACK_HOSTS and not has_fwd_proto:
             return False
         return True
     if src_host in _LOOPBACK_HOSTS and req_host in _LOOPBACK_HOSTS:
+        return True
+    from backend.core.network import get_allowed_origin_hosts
+    if src_host in get_allowed_origin_hosts():
         return True
     return False
 
