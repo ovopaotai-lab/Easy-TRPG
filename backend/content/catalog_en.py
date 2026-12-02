@@ -13,6 +13,7 @@ from backend.config import (
     normalize_project_schema,
 )
 from backend.content.swat2_preset_en import build_swat2_campaign_en
+from backend.trpg.setup_deck import build_fast_trpg_setup_deck_en
 
 
 def _wb(
@@ -84,6 +85,8 @@ def _build_default_projects_en() -> Dict[str, Dict[str, Any]]:
             "ruleset": "d20",
             "system_prompt": DEFAULT_FAST_TRPG_SYSTEM_PROMPT_EN,
             "opening_greetings": fast_og,
+            "guided_meta": {"skip_auto_opening": True, "setup_deck": "fast_trpg"},
+            "setup_deck": build_fast_trpg_setup_deck_en(),
             "max_context_turns": 16,
             "user_customized": False,
             "created_at": now,
@@ -95,7 +98,7 @@ def _build_default_projects_en() -> Dict[str, Dict[str, Any]]:
             "id": "proj_default",
             "name": "Advanced TRPG",
             "category": "TRPG",
-            "description": "Full deterministic state machine + skill checks + layered worldbook engine.",
+            "description": "Full deterministic state machine + worldbook + dice checks, with 5 complete built-in TRPG campaigns & free sandbox.",
             "simple_mode": False,
             "cot_enabled": True,
             "status_panel_enabled": True,
@@ -110,6 +113,7 @@ def _build_default_projects_en() -> Dict[str, Dict[str, Any]]:
             "prefix": "[Player Action]",
             "suffix": "[Reminder: Advance a concrete story beat, output state delta, end with exactly one 1.-4. choice block]",
             "opening_greetings": copy.deepcopy(fast_og),
+            "guided_meta": {"skip_auto_opening": True},
             "initial_state": {
                 "resources": [
                     {"key": "hp", "label": "HP", "current": 100, "max": 100},
@@ -151,11 +155,12 @@ def _build_default_projects_en() -> Dict[str, Dict[str, Any]]:
     }
 
 
-def _build_flagship_campaigns_en() -> List[Dict[str, Any]]:
+def _build_advanced_trpg_scenarios_en() -> List[Dict[str, Any]]:
     state_patch_hint = (
         "\n\n[State Sync Format] Between narrative prose and `<memory>`, output a compact `<state_patch>` JSON delta (changed fields only):\n"
         "<state_patch>{\"resources_delta\": {\"hp\": -10}, \"clock_delta\": {\"Alert Clock\": 1}, \"inv_add\": [], \"inv_remove\": [], \"npc_upsert\": [], \"scene_set\": {\"location\": \"...\"}}</state_patch>\n"
-        "End with:\nWhat do you do?\n1. ...\n2. ... [🎲Skill Check]\n3. ...\n4. ..."
+        "End with:\nWhat do you do?\n1. ...\n2. ...\n3. ...\n4. ...\n"
+        "(Do NOT roll every turn: only tag an option with `[🎲Skill Check]` for major, high-stakes decisions like combat, risky stealth, lockpicking, or pivotal deception; ordinary turns carry no dice tags.)"
     )
 
     # 1. Ashbell Belfry: Saintess & Inquisitor
@@ -540,8 +545,9 @@ def _build_flagship_campaigns_en() -> List[Dict[str, Any]]:
         "user_customized": False,
     })
 
-    return [build_swat2_campaign_en(), c1, c2, c3, c4, c5]
+    return [c1, c2, c3, c4, c5]
 
 
 DEFAULT_PROJECTS_MAP_EN = _build_default_projects_en()
-EXPLORE_PRESET_APPS_EN: List[Dict[str, Any]] = _build_flagship_campaigns_en()
+ADVANCED_TRPG_SCENARIOS_EN: List[Dict[str, Any]] = _build_advanced_trpg_scenarios_en()
+EXPLORE_PRESET_APPS_EN: List[Dict[str, Any]] = [build_swat2_campaign_en()]

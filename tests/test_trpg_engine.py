@@ -9,6 +9,7 @@ from backend.trpg.state_engine import apply_ai_output_to_state, empty_game_state
 from backend.trpg.stream_parser import (
     build_prompt_frozen_content,
     detect_and_trim_stream_loop,
+    detect_missing_panel_truncation,
     extract_action_choices,
     extract_thinking_block,
     strip_distilled_artifact_tags,
@@ -190,6 +191,67 @@ class TrpgEngineTests(unittest.TestCase):
         self.assertEqual(st["npcs"][0]["name"], "首领鲁克")
         self.assertEqual(st["scene"]["location"], "废弃仓库外围")
         self.assertIn("潜行阶段", st["scene"]["condition"])
+
+    def test_loop_detector_avoids_npc_template_false_positive_and_detects_panel_truncation(self) -> None:
+        shared_gear = (
+            "**头部：** 黑色战术头盔（带夜视仪接口）\n"
+            "**上身：** 深色战术防弹衣（插防弹板）\n"
+            "**下身：** 深灰作战长裤 + 黑色作战靴\n"
+        )
+        multi_npc_panel = (
+            "走廊烟雾弥漫，三名特警分头卡住掩体。\n\n"
+            "<details open>\n<summary>NPC信息</summary>\n"
+            "姓名：队员甲（突击手）—— 负责正面破门与压制射击，站位在右侧立柱后。\n" + shared_gear
+            + "\n姓名：队员乙（支援手）—— 架起轻机枪封锁走廊中段，呼吸压得很稳，眼神扫过通风口。\n" + shared_gear
+            + "\n姓名：队员丙（狙击手）—— 伏在二层平台阴影处，通过瞄准镜锁定楼梯口拐角与铁门把手。\n" + shared_gear
+            + "\n</details>\n"
+        )
+        # Normal distinct NPCs separated by narrative prose must NOT be falsely truncated
+        _, false_hit = detect_and_trim_stream_loop(multi_npc_panel)
+        self.assertFalse(false_hit)
+
+        # Consecutive repeating trailing 80-char block MUST still be caught
+        rep_blk = (
+            "这是一段紧邻尾部连续重复输出的退化循环句段测试文本，用于验证流式死循环截断拦截功能必须准确触发并且有效收口。"
+        )
+        tight_loop = (
+            "正常剧情开头……走廊尽头警报未响，两人屏住呼吸。"
+            "微弱的风从通风管道缝隙里灌进来，带着金属和机油的冷味，走廊尽头的监控红灯一闪一闪地跳着，脚步声暂时还没有响起。"
+            + (rep_blk * 6)
+        )
+        trimmed_tight, true_hit = detect_and_trim_stream_loop(tight_loop)
+        self.assertTrue(true_hit)
+        self.assertLess(len(trimmed_tight), len(tight_loop))
+
+        prev_full = [multi_npc_panel + "\n<details open><summary>行动推荐</summary>\n1. 前进\n2. 撤退\n</details>"]
+        truncated_prose = (
+            "东侧通道的应急灯一明一灭，水泥墙根还留着潮湿的雨水痕迹。两人贴着阴影放慢呼吸继续向前推进，战术耳机里只有轻微电流底噪与通风管的低鸣，外线目前依然干净，尚未发现正面巡逻哨或异常动静。\n"
+            "---\n【守卫·潜行阶段】洛云与结月沿东侧防线墙根低姿推进侦察，暂时未触动任何警报装置；外线仍空，渗透者未暴露。"
+        )
+        self.assertEqual(
+            detect_missing_panel_truncation(truncated_prose, prev_assistant_texts=prev_full),
+            "missing_panel",
+        )
+        unclosed = truncated_prose + "\n\n<details open>\n<summary>主角信息</summary>\n**HP:** 100/100"
+        self.assertEqual(
+            detect_missing_panel_truncation(unclosed, prev_assistant_texts=prev_full),
+            "unclosed_details",
+        )
+        self.assertIsNone(
+            detect_missing_panel_truncation(prev_full[0], prev_assistant_texts=prev_full)
+        )
+        self.assertIsNone(
+            detect_missing_panel_truncation(
+                truncated_prose, prev_assistant_texts=prev_full, user_text="本回合不用面板，只写正文"
+            )
+        )
+        self.assertIsNone(
+            detect_missing_panel_truncation(truncated_prose, prev_assistant_texts=prev_full, is_free_chat=True)
+        )
+        refusal = "抱歉，我无法生成或参与涉及此类内容的情节描写。如果您希望继续不含相关元素的常规战术对抗剧情，我可以为您提供协助。"
+        self.assertIsNone(
+            detect_missing_panel_truncation(refusal, prev_assistant_texts=prev_full)
+        )
 
 
 if __name__ == "__main__":

@@ -256,6 +256,19 @@ class EngineResilienceTests(unittest.TestCase):
         mock_kill_llama.assert_not_called()
         mock_ensure_strata.assert_awaited_once()
 
+    def test_compute_gguf_total_bytes_sums_all_shards_and_single_file(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            single = root / "single.gguf"
+            single.write_bytes(b"a" * 123)
+            self.assertEqual(supervisor._compute_gguf_total_bytes(single), 123)
+
+            sh1 = root / "Flash-Next-IQ3_XXS-00001-of-00002.gguf"
+            sh2 = root / "Flash-Next-IQ3_XXS-00002-of-00002.gguf"
+            sh1.write_bytes(b"x" * 300)
+            sh2.write_bytes(b"y" * 250)
+            self.assertEqual(supervisor._compute_gguf_total_bytes(sh1), 550)
+
 
 if __name__ == "__main__":
     unittest.main()

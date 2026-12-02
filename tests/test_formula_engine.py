@@ -105,6 +105,9 @@ class FormulaEngineTests(unittest.TestCase):
         }
         msgs = [{"id": "u1", "role": "user", "content": "开始冒险"}, {"id": "a1", "role": "assistant", "content": "准备战斗"}]
 
+        # Routine tavern banter/observation must NOT trigger a roll
+        self.assertIsNone(evaluate_rule_engine_roll(eff_re, "在酒馆里喝杯麦酒和老板闲聊观察四周", msgs, state_high_mp))
+
         r_ok = evaluate_rule_engine_roll(eff_re, "施放火球轰击敌方石像鬼", msgs, state_high_mp, forced_roll=12, forced_u=0.4)
         r_low = evaluate_rule_engine_roll(eff_re, "施放火球轰击敌方石像鬼", msgs, state_low_mp, forced_roll=12, forced_u=0.4)
         assert r_ok is not None and r_low is not None

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { apiFetch, streamSSE } from "../api/client";
 import type {
+  AdvancedScenarioSummary,
   AppTab,
   BranchNode,
   CharacterCard,
@@ -21,6 +22,14 @@ import type {
 
 const bc = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("easy-trpg-sync") : null;
 
+export interface ChatStreamEntry {
+  replaceMsgId: string | null;
+  text: string;
+  status: string;
+  liveAutoDiceRoll: DiceRollResult | null;
+  abort: AbortController;
+}
+
 interface AppState {
   initialized: boolean;
   activeTab: AppTab;
@@ -39,6 +48,7 @@ interface AppState {
 
   projects: ProjectData[];
   exploreApps: ProjectData[];
+  advancedScenarios: AdvancedScenarioSummary[];
   activeProjectId: string;
 
   chats: ChatSummary[];
@@ -48,16 +58,10 @@ interface AppState {
   cards: CharacterCard[];
   presets: PromptPreset[];
 
-  isStreaming: boolean;
-  streamingChatId: string | null;
-  streamingReplaceMsgId: string | null;
-  streamingText: string;
-  streamingStatus: string;
+  streamingByChat: Record<string, ChatStreamEntry>;
   lastCacheHitTokens: number;
-  liveAutoDiceRoll: DiceRollResult | null;
-  liveAutoDiceChatId: string | null;
-  streamAbort: AbortController | null;
   engineDiagnosis: EngineDiagnosis | null;
+  engineDiagnosisChatId: string | null;
 
   initApp: () => Promise<void>;
   setTab: (tab: AppTab) => void;
@@ -76,6 +80,7 @@ interface AppState {
   selectChat: (chatId: string) => Promise<void>;
   createNewChat: (projectId?: string, openingContent?: string) => Promise<string | null>;
   installExploreCampaign: (appId: string) => Promise<void>;
+  launchAdvancedScenario: (scenarioId: string, openingId?: string) => Promise<void>;
   saveSettingsPatch: (patch: Partial<UserSettings>) => Promise<UserSettings>;
 
   sendMessage: (opts: {
@@ -88,7 +93,7 @@ interface AppState {
     diceRoll?: DiceRollResult;
     cotEnabled?: boolean;
   }) => Promise<void>;
-  stopGeneration: () => Promise<void>;
+  stopGeneration: (chatId?: string) => Promise<void>;
   triggerSwipeGenerate: (msgId: string) => Promise<void>;
   switchSwipe: (msgId: string, swipeIdx: number) => Promise<void>;
   checkoutBranchNode: (nodeId: string) => Promise<void>;
@@ -97,19 +102,52 @@ interface AppState {
 }
 
 export const useAppStore = create<AppState>((set, get) => {
-  const pollUntilGenerationComplete = async (chatId: string, signal?: AbortSignal): Promise<boolean> => {
+  let selectChatSeq = 0;
+
+  const setChatStream = (chatId: string, entry: ChatStreamEntry) => {
+    set((s) => ({
+      streamingByChat: { ...s.streamingByChat, [chatId]: entry },
+    }));
+  };
+
+  const patchChatStream = (
+    chatId: string,
+    ctrl: AbortController,
+    updater: (prev: ChatStreamEntry) => ChatStreamEntry
+  ) => {
+    set((s) => {
+      const prev = s.streamingByChat[chatId];
+      if (!prev || prev.abort !== ctrl) return s;
+      return {
+        streamingByChat: { ...s.streamingByChat, [chatId]: updater(prev) },
+      };
+    });
+  };
+
+  const clearChatStream = (chatId: string, ctrl?: AbortController) => {
+    set((s) => {
+      const prev = s.streamingByChat[chatId];
+      if (!prev || (ctrl && prev.abort !== ctrl)) return s;
+      const next = { ...s.streamingByChat };
+      delete next[chatId];
+      return { streamingByChat: next };
+    });
+  };
+
+  const pollUntilGenerationComplete = async (chatId: string, ctrl: AbortController): Promise<boolean> => {
     let consecutiveNetErrs = 0;
     for (let i = 0; i < 240; i++) {
-      if (signal?.aborted) return false;
+      if (ctrl.signal.aborted) return false;
       try {
         const latest = await apiFetch<ChatFull>(`/api/chats/${chatId}`);
         consecutiveNetErrs = 0;
-        if (signal?.aborted) return false;
+        if (ctrl.signal.aborted) return false;
 
         if (latest.is_generating) {
-          set((s) => ({
-            streamingText: typeof latest.partial_text === "string" ? latest.partial_text : s.streamingText,
-            streamingStatus:
+          patchChatStream(chatId, ctrl, (prev) => ({
+            ...prev,
+            text: typeof latest.partial_text === "string" ? latest.partial_text : prev.text,
+            status:
               latest.generating_status ||
               (latest.partial_text
                 ? ""
@@ -121,36 +159,31 @@ export const useAppStore = create<AppState>((set, get) => {
           continue;
         }
 
-        if (signal?.aborted) return false;
+        if (ctrl.signal.aborted) return false;
+        clearChatStream(chatId, ctrl);
         if (latest.last_error) {
           if (latest.last_error.diagnosis) {
-            set({ engineDiagnosis: latest.last_error.diagnosis });
-          } else {
+            if (get().activeChat?.id === chatId) {
+              set({ engineDiagnosis: latest.last_error.diagnosis, engineDiagnosisChatId: chatId });
+            }
+          } else if (get().activeChat?.id === chatId) {
             get().notify(latest.last_error.error || (get().lang === "en-US" ? "Generation failed" : "生成失败"));
           }
         }
 
-        const treeRes = await apiFetch<{ nodes: BranchNode[] }>(`/api/chats/${chatId}/tree`).catch(() => ({ nodes: [] as BranchNode[] }));
-        if (signal?.aborted) return false;
-        if (get().activeChat?.id === chatId || get().streamingChatId === chatId) {
-          set({
-            activeChat: latest,
-            branchTree: treeRes.nodes || [],
-            ...(get().streamingChatId === chatId
-              ? {
-                  isStreaming: false,
-                  streamingChatId: null,
-                  streamingReplaceMsgId: null,
-                  streamingText: "",
-                  streamingStatus: "",
-                  liveAutoDiceRoll: null,
-                  liveAutoDiceChatId: null,
-                  streamAbort: null,
-                }
-              : {}),
-          });
+        if (get().activeChat?.id === chatId) {
+          const treeRes = await apiFetch<{ nodes: BranchNode[] }>(`/api/chats/${chatId}/tree`).catch(() => ({ nodes: [] as BranchNode[] }));
+          if (ctrl.signal.aborted) return false;
+          if (get().activeChat?.id === chatId) {
+            set({
+              activeChat: latest,
+              branchTree: treeRes.nodes || [],
+            });
+          }
         }
-        await get().refreshChats(get().activeProjectId).catch(() => {});
+        if (latest.project_id === get().activeProjectId) {
+          await get().refreshChats(get().activeProjectId).catch(() => {});
+        }
         return true;
       } catch {
         consecutiveNetErrs += 1;
@@ -179,6 +212,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
   projects: [],
   exploreApps: [],
+  advancedScenarios: [],
   activeProjectId: "proj_fast_trpg",
 
   chats: [],
@@ -188,16 +222,10 @@ export const useAppStore = create<AppState>((set, get) => {
   cards: [],
   presets: [],
 
-  isStreaming: false,
-  streamingChatId: null,
-  streamingReplaceMsgId: null,
-  streamingText: "",
-  streamingStatus: "",
+  streamingByChat: {},
   lastCacheHitTokens: 0,
-  liveAutoDiceRoll: null,
-  liveAutoDiceChatId: null,
-  streamAbort: null,
   engineDiagnosis: null,
+  engineDiagnosisChatId: null,
 
   notify: (msg: string) => {
     set({ toastMsg: msg });
@@ -206,16 +234,17 @@ export const useAppStore = create<AppState>((set, get) => {
     }, 3200);
   },
 
-  clearDiagnosis: () => set({ engineDiagnosis: null }),
+  clearDiagnosis: () => set({ engineDiagnosis: null, engineDiagnosisChatId: null }),
 
   initApp: async () => {
     try {
-      const [settings, modelsRes, projectsRes, exploreRes, cardsRes, presetsRes, provPresets] =
+      const [settings, modelsRes, projectsRes, exploreRes, scenariosRes, cardsRes, presetsRes, provPresets] =
         await Promise.all([
           apiFetch<UserSettings>("/api/settings"),
           apiFetch<any>("/api/models"),
           apiFetch<ProjectData[]>("/api/projects"),
           apiFetch<any>("/api/explore"),
+          apiFetch<any>("/api/trpg/scenarios"),
           apiFetch<CharacterCard[]>("/api/character_cards"),
           apiFetch<any>("/api/presets"),
           apiFetch<any>("/api/providers/presets"),
@@ -250,6 +279,7 @@ export const useAppStore = create<AppState>((set, get) => {
         providerPresets: provPresets.presets || [],
         projects: projectsRes,
         exploreApps: exploreRes.apps || [],
+        advancedScenarios: scenariosRes?.scenarios || [],
         activeProjectId: activeProjId,
         cards: cardsRes || [],
         presets: presetsRes.presets || [],
@@ -307,15 +337,17 @@ export const useAppStore = create<AppState>((set, get) => {
     set({ lang });
     await get().saveSettingsPatch({ language: lang });
     try {
-      const [projects, explore, cards, chats] = await Promise.all([
+      const [projects, explore, scenariosRes, cards, chats] = await Promise.all([
         apiFetch<ProjectData[]>("/api/projects"),
         apiFetch<any>(`/api/explore?lang=${encodeURIComponent(lang)}`),
+        apiFetch<any>(`/api/trpg/scenarios?lang=${encodeURIComponent(lang)}`),
         apiFetch<CharacterCard[]>("/api/character_cards"),
         apiFetch<ChatSummary[]>(`/api/chats?project_id=${encodeURIComponent(get().activeProjectId)}`),
       ]);
       set({
         projects,
         exploreApps: explore.apps || [],
+        advancedScenarios: scenariosRes?.scenarios || [],
         cards: cards || [],
         chats: chats || [],
       });
@@ -360,11 +392,16 @@ export const useAppStore = create<AppState>((set, get) => {
   },
 
   refreshProjectsAndExplore: async () => {
-    const [projects, explore] = await Promise.all([
+    const [projects, explore, scenariosRes] = await Promise.all([
       apiFetch<ProjectData[]>("/api/projects"),
       apiFetch<any>("/api/explore"),
+      apiFetch<any>("/api/trpg/scenarios"),
     ]);
-    set({ projects, exploreApps: explore.apps || [] });
+    set({
+      projects,
+      exploreApps: explore.apps || [],
+      advancedScenarios: scenariosRes?.scenarios || [],
+    });
   },
 
   refreshChats: async (projectId) => {
@@ -384,47 +421,36 @@ export const useAppStore = create<AppState>((set, get) => {
   },
 
   selectChat: async (chatId) => {
+    const mySeq = ++selectChatSeq;
     const [chat, treeRes] = await Promise.all([
       apiFetch<ChatFull>(`/api/chats/${chatId}`),
       apiFetch<{ active_node_id: string; nodes: BranchNode[] }>(`/api/chats/${chatId}/tree`),
     ]);
-    const shouldFinishStreamingSwap = !chat.is_generating && get().streamingChatId === chatId && get().isStreaming;
-    const isSwitchingChat = chatId !== get().liveAutoDiceChatId;
-    set({
+    if (mySeq !== selectChatSeq) return;
+    if (!chat.is_generating) {
+      clearChatStream(chatId);
+    }
+    set((s) => ({
       activeChat: chat,
       branchTree: treeRes.nodes || [],
-      ...(shouldFinishStreamingSwap
-        ? {
-            isStreaming: false,
-            streamingChatId: null,
-            streamingReplaceMsgId: null,
-            streamingText: "",
-            streamingStatus: "",
-            liveAutoDiceRoll: null,
-            liveAutoDiceChatId: null,
-            streamAbort: null,
-          }
-        : isSwitchingChat
-        ? { liveAutoDiceRoll: null, liveAutoDiceChatId: null }
+      ...(s.engineDiagnosisChatId !== chatId
+        ? { engineDiagnosis: null, engineDiagnosisChatId: null }
         : {}),
-    });
-    if (chat.is_generating && !get().isStreaming) {
+    }));
+    if (chat.is_generating && !get().streamingByChat[chatId]) {
       const pollCtrl = new AbortController();
-      set({
-        isStreaming: true,
-        streamingChatId: chatId,
-        streamingReplaceMsgId: null,
-        streamingText: chat.partial_text || "",
-        streamingStatus: chat.generating_status || (get().lang === "en-US" ? "Generating in background..." : "后台生成中..."),
-        streamAbort: pollCtrl,
+      setChatStream(chatId, {
+        replaceMsgId: null,
+        text: chat.partial_text || "",
+        status: chat.generating_status || (get().lang === "en-US" ? "Generating in background..." : "后台生成中..."),
+        liveAutoDiceRoll: null,
+        abort: pollCtrl,
       });
       void (async () => {
         try {
-          await pollUntilGenerationComplete(chatId, pollCtrl.signal);
+          await pollUntilGenerationComplete(chatId, pollCtrl);
         } finally {
-          if (get().streamAbort === pollCtrl) {
-            set({ isStreaming: false, streamingChatId: null, streamingReplaceMsgId: null, streamingText: "", streamingStatus: "", streamAbort: null });
-          }
+          clearChatStream(chatId, pollCtrl);
         }
       })();
     }
@@ -462,6 +488,49 @@ export const useAppStore = create<AppState>((set, get) => {
     get().notify(`已进入剧本「${res.project.name}」`);
   },
 
+  launchAdvancedScenario: async (scenarioId, openingId) => {
+    const curProjId = get().activeProjectId;
+    if (curProjId !== "proj_default") {
+      set({ activeProjectId: "proj_default" });
+      await get().saveSettingsPatch({ active_project_id: "proj_default" });
+    }
+    const curChat = get().activeChat;
+    let targetChatId = "";
+    if (
+      curChat &&
+      curChat.project_id === "proj_default" &&
+      (curChat.messages || []).length === 0
+    ) {
+      const res = await apiFetch<any>(`/api/chats/${curChat.id}/apply_scenario`, {
+        method: "POST",
+        body: JSON.stringify({ scenario_id: scenarioId, opening_id: openingId || "" }),
+      });
+      targetChatId = res.chat?.id || curChat.id;
+    } else {
+      const created = await apiFetch<ChatFull>("/api/chats", {
+        method: "POST",
+        body: JSON.stringify({
+          project_id: "proj_default",
+          scenario_id: scenarioId,
+          opening_id: openingId || "",
+        }),
+      });
+      targetChatId = created.id;
+    }
+    const [cards] = await Promise.all([
+      apiFetch<CharacterCard[]>("/api/character_cards"),
+      get().refreshChats("proj_default"),
+    ]);
+    set({ cards });
+    if (targetChatId) {
+      await get().selectChat(targetChatId);
+    }
+    bc?.postMessage({ type: "sync_chats" });
+    const sc = get().advancedScenarios.find((s) => s.id === scenarioId);
+    const scName = sc?.name || scenarioId;
+    get().notify(get().lang === "en-US" ? `Loaded campaign "${scName}"` : `已载入剧本「${scName}」`);
+  },
+
   sendMessage: async ({ content, images, videos, cards, regenerate, targetUserMsgId, diceRoll, cotEnabled }) => {
     let chat = get().activeChat;
     if (!chat) {
@@ -471,6 +540,8 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!chat) return;
     }
 
+    const targetChatId = chat.id;
+    const targetProjectId = chat.project_id;
     let replaceMsgId: string | null = null;
     if (regenerate) {
       const msgs = chat.messages || [];
@@ -490,19 +561,18 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     }
 
-    get().streamAbort?.abort();
+    get().streamingByChat[targetChatId]?.abort.abort();
     const ctrl = new AbortController();
-    set({
-      isStreaming: true,
-      streamingChatId: chat.id,
-      streamingReplaceMsgId: replaceMsgId,
-      streamingText: "",
-      streamingStatus: get().lang === "en-US" ? "Preparing..." : "准备中...",
+    setChatStream(targetChatId, {
+      replaceMsgId,
+      text: "",
+      status: get().lang === "en-US" ? "Preparing..." : "准备中...",
       liveAutoDiceRoll: null,
-      liveAutoDiceChatId: chat.id,
-      engineDiagnosis: null,
-      streamAbort: ctrl,
+      abort: ctrl,
     });
+    if (get().engineDiagnosisChatId === targetChatId) {
+      set({ engineDiagnosis: null, engineDiagnosisChatId: null });
+    }
 
     const videoList = videos || [];
     const videoUrls = videoList.map((v) => v.url);
@@ -520,9 +590,13 @@ export const useAppStore = create<AppState>((set, get) => {
         dice_rolls: diceRoll ? [diceRoll] : [],
         timestamp: Date.now() / 1000,
       };
-      set({
-        activeChat: { ...chat, messages: [...chat.messages, optMsg] },
-      });
+      if (get().activeChat?.id === targetChatId) {
+        set((s) =>
+          s.activeChat?.id === targetChatId
+            ? { activeChat: { ...s.activeChat, messages: [...s.activeChat.messages, optMsg] } }
+            : s
+        );
+      }
     }
 
     let receivedDone = false;
@@ -531,7 +605,7 @@ export const useAppStore = create<AppState>((set, get) => {
       await streamSSE(
         "/api/chat/stream",
         {
-          chat_id: chat.id,
+          chat_id: targetChatId,
           content,
           model: get().settings?.model || chat.model || "",
           images_base64: images || [],
@@ -545,17 +619,23 @@ export const useAppStore = create<AppState>((set, get) => {
         },
         (ev) => {
           if (ev.status) {
-            set({ streamingStatus: String(ev.status) });
+            patchChatStream(targetChatId, ctrl, (prev) => ({ ...prev, status: String(ev.status) }));
           } else if (ev.dice_roll) {
-            set({ liveAutoDiceRoll: ev.dice_roll as DiceRollResult, liveAutoDiceChatId: chat.id });
+            patchChatStream(targetChatId, ctrl, (prev) => ({ ...prev, liveAutoDiceRoll: ev.dice_roll as DiceRollResult }));
           } else if (ev.chunk) {
-            set((s) => ({ streamingText: s.streamingText + String(ev.chunk), streamingStatus: "" }));
+            patchChatStream(targetChatId, ctrl, (prev) => ({
+              ...prev,
+              text: prev.text + String(ev.chunk),
+              status: "",
+            }));
           } else if (typeof ev.replace === "string") {
-            set({ streamingText: ev.replace });
+            patchChatStream(targetChatId, ctrl, (prev) => ({ ...prev, text: ev.replace }));
           } else if (ev.error) {
             receivedError = true;
             if (ev.diagnosis) {
-              set({ engineDiagnosis: ev.diagnosis as EngineDiagnosis });
+              if (get().activeChat?.id === targetChatId) {
+                set({ engineDiagnosis: ev.diagnosis as EngineDiagnosis, engineDiagnosisChatId: targetChatId });
+              }
             } else {
               get().notify(String(ev.error));
             }
@@ -563,10 +643,9 @@ export const useAppStore = create<AppState>((set, get) => {
             receivedDone = true;
             set({ lastCacheHitTokens: Number(ev.cache_read_tokens || 0) });
             if (ev.auto_summarize_scheduled) {
-              const targetChatId = chat.id;
               window.setTimeout(() => {
                 const st = get();
-                if (!st.isStreaming && st.activeChat?.id === targetChatId) {
+                if (!st.streamingByChat[targetChatId] && st.activeChat?.id === targetChatId) {
                   void st.selectChat(targetChatId);
                 }
               }, 4500);
@@ -576,76 +655,74 @@ export const useAppStore = create<AppState>((set, get) => {
         ctrl.signal
       );
       if (!receivedDone && !receivedError && !ctrl.signal.aborted) {
-        await pollUntilGenerationComplete(chat.id, ctrl.signal);
+        await pollUntilGenerationComplete(targetChatId, ctrl);
       } else {
-        await get().selectChat(chat.id);
-        await get().refreshChats(get().activeProjectId);
+        clearChatStream(targetChatId, ctrl);
+        if (get().activeChat?.id === targetChatId) {
+          await get().selectChat(targetChatId);
+        }
+        if (targetProjectId === get().activeProjectId) {
+          await get().refreshChats(get().activeProjectId);
+        }
       }
       bc?.postMessage({ type: "sync_chats" });
     } catch (err: any) {
       if (err?.name !== "AbortError") {
-        const recovered = !receivedDone && !receivedError ? await pollUntilGenerationComplete(chat.id, ctrl.signal) : false;
-        if (!recovered) {
+        const recovered = !receivedDone && !receivedError ? await pollUntilGenerationComplete(targetChatId, ctrl) : false;
+        if (!recovered && get().activeChat?.id === targetChatId) {
           get().notify(err?.message || "连接已断开，请重试");
         }
       }
     } finally {
-      if (get().streamAbort === ctrl) {
-        set({
-          isStreaming: false,
-          streamingChatId: null,
-          streamingReplaceMsgId: null,
-          streamingText: "",
-          streamingStatus: "",
-          liveAutoDiceRoll: null,
-          liveAutoDiceChatId: null,
-          streamAbort: null,
-        });
-      }
+      clearChatStream(targetChatId, ctrl);
     }
   },
 
-  stopGeneration: async () => {
-    const cid = get().streamingChatId || get().activeChat?.id;
-    get().streamAbort?.abort();
-    if (cid) {
-      await apiFetch(`/api/chats/${cid}/stop`, { method: "POST" }).catch(() => {});
+  stopGeneration: async (chatId) => {
+    const cid = chatId || get().activeChat?.id;
+    if (!cid) return;
+    get().streamingByChat[cid]?.abort.abort();
+    clearChatStream(cid);
+    await apiFetch(`/api/chats/${cid}/stop`, { method: "POST" }).catch(() => {});
+    if (get().activeChat?.id === cid) {
       await get().selectChat(cid).catch(() => {});
     }
-    set({ isStreaming: false, streamingChatId: null, streamingReplaceMsgId: null, streamingText: "", streamingStatus: "", streamAbort: null });
   },
 
   triggerSwipeGenerate: async (msgId) => {
     const chat = get().activeChat;
     if (!chat) return;
-    get().streamAbort?.abort();
+    const targetChatId = chat.id;
+    get().streamingByChat[targetChatId]?.abort.abort();
     const ctrl = new AbortController();
-    set({
-      isStreaming: true,
-      streamingChatId: chat.id,
-      streamingReplaceMsgId: msgId,
-      streamingText: "",
-      streamingStatus: get().lang === "en-US" ? "Generating alternate..." : "正在生成新候选回复...",
+    setChatStream(targetChatId, {
+      replaceMsgId: msgId,
+      text: "",
+      status: get().lang === "en-US" ? "Generating alternate..." : "正在生成新候选回复...",
       liveAutoDiceRoll: null,
-      liveAutoDiceChatId: chat.id,
-      engineDiagnosis: null,
-      streamAbort: ctrl,
+      abort: ctrl,
     });
+    if (get().engineDiagnosisChatId === targetChatId) {
+      set({ engineDiagnosis: null, engineDiagnosisChatId: null });
+    }
     let receivedDone = false;
     let receivedError = false;
     try {
       await streamSSE(
-        `/api/chats/${chat.id}/messages/${msgId}/swipe`,
+        `/api/chats/${targetChatId}/messages/${msgId}/swipe`,
         { model: get().settings?.model || chat.model || "" },
         (ev) => {
-          if (ev.status) set({ streamingStatus: String(ev.status) });
-          else if (ev.dice_roll) set({ liveAutoDiceRoll: ev.dice_roll as DiceRollResult, liveAutoDiceChatId: chat.id });
-          else if (ev.chunk) set((s) => ({ streamingText: s.streamingText + String(ev.chunk), streamingStatus: "" }));
-          else if (typeof ev.replace === "string") set({ streamingText: ev.replace });
+          if (ev.status) patchChatStream(targetChatId, ctrl, (prev) => ({ ...prev, status: String(ev.status) }));
+          else if (ev.dice_roll) patchChatStream(targetChatId, ctrl, (prev) => ({ ...prev, liveAutoDiceRoll: ev.dice_roll as DiceRollResult }));
+          else if (ev.chunk) patchChatStream(targetChatId, ctrl, (prev) => ({ ...prev, text: prev.text + String(ev.chunk), status: "" }));
+          else if (typeof ev.replace === "string") patchChatStream(targetChatId, ctrl, (prev) => ({ ...prev, text: ev.replace }));
           else if (ev.error) {
             receivedError = true;
-            if (ev.diagnosis) set({ engineDiagnosis: ev.diagnosis as EngineDiagnosis });
-            else get().notify(String(ev.error));
+            if (ev.diagnosis) {
+              if (get().activeChat?.id === targetChatId) {
+                set({ engineDiagnosis: ev.diagnosis as EngineDiagnosis, engineDiagnosisChatId: targetChatId });
+              }
+            } else get().notify(String(ev.error));
           } else if (ev.done) {
             receivedDone = true;
           }
@@ -653,28 +730,20 @@ export const useAppStore = create<AppState>((set, get) => {
         ctrl.signal
       );
       if (!receivedDone && !receivedError && !ctrl.signal.aborted) {
-        await pollUntilGenerationComplete(chat.id, ctrl.signal);
+        await pollUntilGenerationComplete(targetChatId, ctrl);
       } else {
-        await get().selectChat(chat.id);
+        clearChatStream(targetChatId, ctrl);
+        if (get().activeChat?.id === targetChatId) {
+          await get().selectChat(targetChatId);
+        }
       }
     } catch (err: any) {
       if (err?.name !== "AbortError") {
-        const recovered = !receivedDone && !receivedError ? await pollUntilGenerationComplete(chat.id, ctrl.signal) : false;
-        if (!recovered) get().notify(err?.message || "连接已断开，请重试");
+        const recovered = !receivedDone && !receivedError ? await pollUntilGenerationComplete(targetChatId, ctrl) : false;
+        if (!recovered && get().activeChat?.id === targetChatId) get().notify(err?.message || "连接已断开，请重试");
       }
     } finally {
-      if (get().streamAbort === ctrl) {
-        set({
-          isStreaming: false,
-          streamingChatId: null,
-          streamingReplaceMsgId: null,
-          streamingText: "",
-          streamingStatus: "",
-          liveAutoDiceRoll: null,
-          liveAutoDiceChatId: null,
-          streamAbort: null,
-        });
-      }
+      clearChatStream(targetChatId, ctrl);
     }
   },
 
@@ -701,29 +770,27 @@ export const useAppStore = create<AppState>((set, get) => {
   triggerGroupTurn: async (cardId) => {
     const chat = get().activeChat;
     if (!chat) return;
-    get().streamAbort?.abort();
+    const targetChatId = chat.id;
+    get().streamingByChat[targetChatId]?.abort.abort();
     const ctrl = new AbortController();
-    set({
-      isStreaming: true,
-      streamingChatId: chat.id,
-      streamingReplaceMsgId: null,
-      streamingText: "",
-      streamingStatus: get().lang === "en-US" ? "Partner thinking..." : "队友思考中...",
+    setChatStream(targetChatId, {
+      replaceMsgId: null,
+      text: "",
+      status: get().lang === "en-US" ? "Partner thinking..." : "队友思考中...",
       liveAutoDiceRoll: null,
-      liveAutoDiceChatId: chat.id,
-      streamAbort: ctrl,
+      abort: ctrl,
     });
     let receivedDone = false;
     let receivedError = false;
     try {
       await streamSSE(
-        `/api/chats/${chat.id}/group_turn`,
+        `/api/chats/${targetChatId}/group_turn`,
         { card_id: cardId || "", model: get().settings?.model || chat.model || "" },
         (ev) => {
-          if (ev.status) set({ streamingStatus: String(ev.status) });
-          else if (ev.dice_roll) set({ liveAutoDiceRoll: ev.dice_roll as DiceRollResult, liveAutoDiceChatId: chat.id });
-          else if (ev.chunk) set((s) => ({ streamingText: s.streamingText + String(ev.chunk), streamingStatus: "" }));
-          else if (typeof ev.replace === "string") set({ streamingText: ev.replace });
+          if (ev.status) patchChatStream(targetChatId, ctrl, (prev) => ({ ...prev, status: String(ev.status) }));
+          else if (ev.dice_roll) patchChatStream(targetChatId, ctrl, (prev) => ({ ...prev, liveAutoDiceRoll: ev.dice_roll as DiceRollResult }));
+          else if (ev.chunk) patchChatStream(targetChatId, ctrl, (prev) => ({ ...prev, text: prev.text + String(ev.chunk), status: "" }));
+          else if (typeof ev.replace === "string") patchChatStream(targetChatId, ctrl, (prev) => ({ ...prev, text: ev.replace }));
           else if (ev.error) {
             receivedError = true;
             get().notify(String(ev.error));
@@ -734,42 +801,34 @@ export const useAppStore = create<AppState>((set, get) => {
         ctrl.signal
       );
       if (!receivedDone && !receivedError && !ctrl.signal.aborted) {
-        await pollUntilGenerationComplete(chat.id, ctrl.signal);
+        await pollUntilGenerationComplete(targetChatId, ctrl);
       } else {
-        await get().selectChat(chat.id);
+        clearChatStream(targetChatId, ctrl);
+        if (get().activeChat?.id === targetChatId) {
+          await get().selectChat(targetChatId);
+        }
       }
     } catch (err: any) {
       if (err?.name !== "AbortError") {
-        const recovered = !receivedDone && !receivedError ? await pollUntilGenerationComplete(chat.id, ctrl.signal) : false;
-        if (!recovered) get().notify(err?.message || "连接已断开，请重试");
+        const recovered = !receivedDone && !receivedError ? await pollUntilGenerationComplete(targetChatId, ctrl) : false;
+        if (!recovered && get().activeChat?.id === targetChatId) get().notify(err?.message || "连接已断开，请重试");
       }
     } finally {
-      if (get().streamAbort === ctrl) {
-        set({
-          isStreaming: false,
-          streamingChatId: null,
-          streamingReplaceMsgId: null,
-          streamingText: "",
-          streamingStatus: "",
-          liveAutoDiceRoll: null,
-          liveAutoDiceChatId: null,
-          streamAbort: null,
-        });
-      }
+      clearChatStream(targetChatId, ctrl);
     }
   },
 
   handleDiagnosisAction: async (action) => {
     if (action === "enable_low_spec") {
       await get().saveSettingsPatch({ low_spec_mode: "on", max_context_k: 8 });
-      set({ engineDiagnosis: null });
+      set({ engineDiagnosis: null, engineDiagnosisChatId: null });
       get().notify("已开启低配安全模式，请重新发送");
     } else if (action === "open_engine_downloads") {
-      set({ activeTab: "engine", engineDiagnosis: null });
+      set({ activeTab: "engine", engineDiagnosis: null, engineDiagnosisChatId: null });
     } else if (action === "open_api_setup") {
-      set({ showOnboarding: true, engineDiagnosis: null });
+      set({ showOnboarding: true, engineDiagnosis: null, engineDiagnosisChatId: null });
     } else if (action === "run_preflight") {
-      set({ activeTab: "engine", engineDiagnosis: null });
+      set({ activeTab: "engine", engineDiagnosis: null, engineDiagnosisChatId: null });
     }
   },
   };

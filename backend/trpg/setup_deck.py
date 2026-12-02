@@ -215,7 +215,7 @@ def build_swat2_setup_deck() -> Dict[str, Any]:
             "template_id": "swat2_setup",
             "header": {
                 "title": "特警战败模拟器 2",
-                "subtitle": "2032 现代战术对抗（守卫·潜入歼灭 / 经典双阵营）· 建议上下文 15K~24K",
+                "subtitle": "2032 现代战术对抗（经典双阵营 / 守卫·潜入歼灭）· 建议上下文 15K~24K",
                 "cover_url": "/static/presets/swat2/cover.jpg",
                 "badge": "R-18G",
                 "tags": ["BG", "BL", "MOB", "R18G", "恶堕", "战败", "双阵营·守卫潜入", "自定义开局"],
@@ -238,21 +238,21 @@ def build_swat2_setup_deck() -> Dict[str, Any]:
                     "title": "选择对局模式",
                     "subtitle": "点击卡片切换玩法模式，将同步更新下方阵营、任务与开场指令",
                     "layout": "cards_2",
-                    "default_option_id": "guard_infiltrate",
+                    "default_option_id": "classic",
                     "options": [
-                        {
-                            "id": "guard_infiltrate",
-                            "badge": "新模式",
-                            "title": "守卫·潜入歼灭模式",
-                            "description": "特警为基地守卫方（据点布防、巡逻反侦察、识破伪装与围捕歼灭）；反派为潜入歼灭方（单人暗杀、剥衣伪装渗透或 2~4 人小组强攻），战败无剧情保护。",
-                            "prompt_text": "**【对局模式：守卫·潜入歼灭模式】**\n- **攻防定位**：特警为基地守卫方（据点布防、反侦察、识破伪装与围捕歼灭）；反派为潜入歼灭方（渗透突袭）。\n- **敌我情报与自主权**：双方严格遵守战争迷雾与主角有限视角；非玩家阵营的渗透流派、人数编制、路线与处置方式完全由 GM 暗中自主果断裁决，未获情报前严禁剧透，玩家也不得指导或操控敌方行动。",
-                        },
                         {
                             "id": "classic",
                             "badge": "经典",
                             "title": "经典双阵营对抗模式",
                             "description": "原版攻防视角：特警作为突袭/潜入方深入敌巢调查或强攻；反派坐镇老巢布防、识破卧底并开启火力网反制来犯特警。",
                             "prompt_text": "**【对局模式：经典双阵营对抗模式】**\n- **攻防定位**：本局切换为经典攻防结构（覆盖系统提示词中的默认守卫单模式）：特警为潜入/突袭进攻方，反派为据点坐镇守卫方。",
+                        },
+                        {
+                            "id": "guard_infiltrate",
+                            "badge": "新模式",
+                            "title": "守卫·潜入歼灭模式",
+                            "description": "特警为基地守卫方（据点布防、巡逻反侦察、识破伪装与围捕歼灭）；反派为潜入歼灭方（单人暗杀、剥衣伪装渗透或 2~4 人小组强攻），战败无剧情保护。",
+                            "prompt_text": "**【对局模式：守卫·潜入歼灭模式】**\n- **攻防定位**：特警为基地守卫方（据点布防、反侦察、识破伪装与围捕歼灭）；反派为潜入歼灭方（渗透突袭）。\n- **敌我情报与自主权**：双方严格遵守战争迷雾与主角有限视角；非玩家阵营的渗透流派、人数编制、路线与处置方式完全由 GM 暗中自主果断裁决，未获情报前严禁剧透，玩家也不得指导或操控敌方行动。",
                         },
                     ],
                 },
@@ -661,7 +661,7 @@ def build_swat2_setup_deck_en() -> Dict[str, Any]:
             "template_id": "swat2_setup",
             "header": {
                 "title": "SWAT Defeat Simulator 2",
-                "subtitle": "2032 Tactical Warfare (Guard·Infiltrate / Classic Dual-Faction) · 15K-24K Context Recommended",
+                "subtitle": "2032 Tactical Warfare (Classic Dual-Faction / Guard·Infiltrate) · 15K-24K Context Recommended",
                 "cover_url": "/static/presets/swat2/cover.jpg",
                 "badge": "R-18G",
                 "tags": ["BG", "BL", "MOB", "R18G", "Corruption", "Defeat", "Dual-Faction", "Custom Start"],
@@ -684,21 +684,21 @@ def build_swat2_setup_deck_en() -> Dict[str, Any]:
                     "title": "Select Game Mode",
                     "subtitle": "Switch asymmetry mode—factions, enemies, and opening directive adapt automatically",
                     "layout": "cards_2",
-                    "default_option_id": "guard_infiltrate",
+                    "default_option_id": "classic",
                     "options": [
-                        {
-                            "id": "guard_infiltrate",
-                            "badge": "New Mode",
-                            "title": "Guard & Infiltrate Mode",
-                            "description": "SWAT defends a secure base (patrols, counter-recon, spotting disguises, encirclement). Villains infiltrate (solo stealth assassination, stripped uniform disguise, or 2-4 squad assault). Zero plot armor.",
-                            "prompt_text": "**[Game Mode: Guard & Infiltrate Mode]**\n- **Roles**: SWAT acts as the base defender (fortifying, counter-recon, spotting disguises, capturing/eliminating intruders); Villains act as the infiltrating strike force.\n- **Fog of War & Enemy Agency**: Strictly obey limited protagonist senses and Fog of War. Unrevealed enemy tactics, squad size, routes, and capture/kill decisions are controlled solely and decisively by the GM—never spoiled beforehand and never scripted by the player.",
-                        },
                         {
                             "id": "classic",
                             "badge": "Classic",
                             "title": "Classic Dual-Faction Mode",
                             "description": "Original assault structure: SWAT infiltrates or storms a hostile stronghold; Villains hold the lair, spot moles, and trap incoming operatives.",
                             "prompt_text": "**[Game Mode: Classic Dual-Faction Confrontation]**\n- **Roles**: Classic structure—SWAT is the infiltrating/raiding attacker while the Villain faction holds the fortified lair.",
+                        },
+                        {
+                            "id": "guard_infiltrate",
+                            "badge": "New Mode",
+                            "title": "Guard & Infiltrate Mode",
+                            "description": "SWAT defends a secure base (patrols, counter-recon, spotting disguises, encirclement). Villains infiltrate (solo stealth assassination, stripped uniform disguise, or 2-4 squad assault). Zero plot armor.",
+                            "prompt_text": "**[Game Mode: Guard & Infiltrate Mode]**\n- **Roles**: SWAT acts as the base defender (fortifying, counter-recon, spotting disguises, capturing/eliminating intruders); Villains act as the infiltrating strike force.\n- **Fog of War & Enemy Agency**: Strictly obey limited protagonist senses and Fog of War. Unrevealed enemy tactics, squad size, routes, and capture/kill decisions are controlled solely and decisively by the GM—never spoiled beforehand and never scripted by the player.",
                         },
                     ],
                 },
@@ -1199,10 +1199,400 @@ def build_coc_setup_deck() -> Dict[str, Any]:
     )
 
 
+def build_fast_trpg_setup_deck() -> Dict[str, Any]:
+    """Quick TRPG interactive new-chat setup deck (zh-CN)."""
+    return normalize_setup_deck(
+        {
+            "version": 1,
+            "enabled": True,
+            "template_id": "fast_trpg_setup",
+            "header": {
+                "title": "极速跑团 · 快速开局",
+                "subtitle": "选定题材、主角定位与开场节奏，一键展开高张力第一幕；也可直接在底部输入框自由输入开局",
+                "badge": "极速 D20",
+                "tags": ["即选即玩", "动态检定", "自由沙盒"],
+            },
+            "sections": [
+                {
+                    "id": "world",
+                    "title": "1. 选择题材与开场剧本",
+                    "subtitle": "点击即选，支持自定义任意世界观",
+                    "layout": "cards_3",
+                    "default_option_id": "ashbell",
+                    "options": [
+                        {
+                            "id": "ashbell",
+                            "title": "圣女与暗巷",
+                            "badge": "暗黑奇幻",
+                            "subtitle": "雨夜蒸汽 · 追捕救援",
+                            "description": "雨夜蒸汽下城区，在钟楼暗巷撞见浑身湿透、正被教会黑衣审讯官追捕的银发见习圣女。",
+                            "prompt_text": "**【开场剧本：圣女与暗巷（暗黑奇幻）】**\n- **开场情境**：雨夜蒸汽下城区，我因旧伤放缓脚步，在钟楼暗巷拐角偶然撞见浑身湿透、正被教会黑衣审讯官封巷追捕的银发见习圣女。",
+                        },
+                        {
+                            "id": "fogport",
+                            "title": "雾港断时钟",
+                            "badge": "悬疑调查",
+                            "subtitle": "1926 孤岛 · 午夜异象",
+                            "description": "1926年被海雾封锁的孤岛渔村，推开钟表匠老宅铁门，屋里所有怀表全停在 00:07。",
+                            "prompt_text": "**【开场剧本：雾港断时钟（悬疑调查）】**\n- **开场情境**：1926年被海雾封锁的孤岛渔村，我提着煤油灯推开钟表匠老宅生锈的铁门，壁炉余烬尚温，屋内所有怀表与座钟却诡异地全部停在 00:07。",
+                        },
+                        {
+                            "id": "xianxia",
+                            "title": "太虚剑阁卧底",
+                            "badge": "古风仙侠",
+                            "subtitle": "魔宗暗桩 · 潜入博弈",
+                            "description": "潜入正道第一剑宗藏经阁盗取剑印，推门却撞见闭关百年的清冷师尊独自在月下擦剑。",
+                            "prompt_text": "**【开场剧本：太虚剑阁卧底（古风仙侠）】**\n- **开场情境**：我是魔教安插在正道第一剑宗「太虚剑阁」的亲传弟子，今夜奉命潜入禁地藏经阁盗取剑印，却在推门瞬间迎面撞见闭关百年的清冷师尊独自在月下擦剑。",
+                        },
+                        {
+                            "id": "cyberpunk",
+                            "title": "霓虹义体猎人",
+                            "badge": "赛博朋克",
+                            "subtitle": "2089 黑市 · 芯片危机",
+                            "description": "酸雨黑市废弃义体诊所，加密芯片雇主刚死在手术台上，门外响起企业浮空装甲车警报。",
+                            "prompt_text": "**【开场剧本：霓虹义体猎人（赛博朋克）】**\n- **开场情境**：2089年的霓虹底层黑市，我正准备交接一枚高价加密芯片，却发现雇主早已死在废弃义体诊所的手术台上，而诊所外突然响起企业浮空装甲车的包围警报。",
+                        },
+                        {
+                            "id": "urban_rules",
+                            "title": "午夜末班列车",
+                            "badge": "规则怪谈",
+                            "subtitle": "密闭车厢 · 诡异守则",
+                            "description": "误乘深夜时刻表上不存在的末班地铁，广播突然响起绝不能违反的三条乘客守则。",
+                            "prompt_text": "**【开场剧本：午夜末班列车（规则怪谈）】**\n- **开场情境**：加班至深夜的我误入一班时刻表上不存在的末班地铁，车门锁死驶入漆黑隧道，头顶广播用失真的女声播报起「三条绝不能违反的乘客守则」。",
+                        },
+                        {
+                            "id": "custom_world",
+                            "title": "自由沙盒 / 自定世界",
+                            "badge": "自定义",
+                            "subtitle": "动漫同人 · 原创设定",
+                            "description": "自定义世界观、动漫同人背景与想开局的切入点。",
+                            "custom_fields": [
+                                {
+                                    "key": "world_setting",
+                                    "label": "世界观与题材",
+                                    "kind": "text",
+                                    "default_value": "高自由度原创奇幻/悬疑混合世界",
+                                    "placeholder": "例：战锤40K巢都 / 现代都市异能 / 剑与魔法边境领地...",
+                                },
+                                {
+                                    "key": "opening_hook",
+                                    "label": "期望开场情境",
+                                    "kind": "textarea",
+                                    "default_value": "直接从一场突如其来的高张力危机事件切入第一幕",
+                                    "placeholder": "描述你想一开局就置身的地点、冲突或神秘事件...",
+                                },
+                            ],
+                            "prompt_text": "**【开场题材与世界观】**：{{world_setting}}\n- **开场情境**：{{opening_hook}}",
+                        },
+                    ],
+                },
+                {
+                    "id": "protagonist",
+                    "title": "2. 主角定位与开局特长",
+                    "subtitle": "决定开场身份与应对危机的拿手手段",
+                    "layout": "cards_4",
+                    "default_option_id": "auto_fit",
+                    "options": [
+                        {
+                            "id": "auto_fit",
+                            "title": "贴合剧本默认身份",
+                            "subtitle": "零门槛直接开演",
+                            "description": "按所选剧本自动匹配最合适的出身、装备与当下处境。",
+                            "prompt_text": "**【主角定位】**：贴合当前剧本的自适应主角身份，携带符合世界观的基础随身装备。",
+                        },
+                        {
+                            "id": "tactician",
+                            "title": "冷静谋士 / 侦查系",
+                            "subtitle": "高洞察 · 善推理破局",
+                            "description": "擅长微表情观察、潜行跟踪、情报拼图与临场话术交涉。",
+                            "prompt_text": "**【主角定位：冷静谋士 / 侦查系】**\n- **专长风格**：洞察敏锐、擅长线索推理、微表情识破、潜行匿踪与心理博弈交涉；正面肉搏并非强项。",
+                        },
+                        {
+                            "id": "vanguard",
+                            "title": "硬派战力 / 行动派",
+                            "subtitle": "高身手 · 正面突围",
+                            "description": "受过严酷实战训练，擅长近身搏杀、器械拆解与绝境强突。",
+                            "prompt_text": "**【主角定位：硬派战力 / 行动派】**\n- **专长风格**：反应迅捷、精通实战格斗与武器运用，擅长高风险突袭与正面对抗；面对精妙机关或话术陷阱时需谨慎应对。",
+                        },
+                        {
+                            "id": "custom_hero",
+                            "title": "自定义主角",
+                            "subtitle": "自定称呼 · 特长弱点",
+                            "description": "输入你的专属姓名/代号、性格特征或随身信物。",
+                            "custom_fields": [
+                                {
+                                    "key": "hero_name",
+                                    "label": "主角姓名 / 代号",
+                                    "kind": "text",
+                                    "default_value": "贴合世界观自动生成",
+                                    "placeholder": "例：林彻 / 编号09 / 见习魔导士艾琳...",
+                                },
+                                {
+                                    "key": "hero_traits",
+                                    "label": "身份特长与随身物",
+                                    "kind": "text",
+                                    "default_value": "反应机敏、随身带着一件来历不明的旧信物",
+                                    "placeholder": "例：前法医兼黑客，左眼植入旧型热成像义眼...",
+                                },
+                            ],
+                            "prompt_text": "**【主角定位】**：{{hero_name}}（{{hero_traits}}）",
+                        },
+                    ],
+                },
+                {
+                    "id": "tone",
+                    "title": "剧情氛围与节奏",
+                    "layout": "compact_grid",
+                    "default_option_id": "suspense",
+                    "options": [
+                        {"id": "suspense", "title": "高张力危机", "subtitle": "步步紧逼 · 强冲突", "prompt_text": "高张力危机（局势紧凑、突发威胁不断）"},
+                        {"id": "immersive", "title": "慢热沉浸探索", "subtitle": "重细节 · 悬念伏笔", "prompt_text": "慢热沉浸探索（注重环境细节、人物互动与暗线伏笔）"},
+                        {"id": "lighthearted", "title": "轻快冒险反转", "subtitle": "犀利吐糟 · 灵巧破局", "prompt_text": "轻快冒险反转（节奏明快、角色鲜活、充满意外转折）"},
+                    ],
+                },
+                {
+                    "id": "difficulty",
+                    "title": "危机难度与代价",
+                    "layout": "compact_grid",
+                    "default_option_id": "standard",
+                    "options": [
+                        {"id": "casual", "title": "轻松体验", "subtitle": "重故事 · 容错较高", "prompt_text": "轻松体验（偏重剧情演绎与探索，检定宽容但仍有波折）"},
+                        {"id": "standard", "title": "标准博弈", "subtitle": "有来有回 · 真实代价", "prompt_text": "标准博弈（逻辑严密、敌方具备主动行动力，失误会付出明确代价）"},
+                        {"id": "hardcore", "title": "硬核严酷", "subtitle": "无光环 · 高致命风险", "prompt_text": "硬核严酷（毫无主角光环，资源紧缺、误判即面临重伤被擒或彻底败北）"},
+                    ],
+                },
+                {
+                    "id": "pov",
+                    "title": "叙事视角",
+                    "layout": "compact_grid",
+                    "default_option_id": "second",
+                    "options": [
+                        {"id": "second", "title": "第二人称「你」", "subtitle": "经典跑团沉浸代入", "prompt_text": "第二人称（「你」）沉浸视角，严格遵循主角感官范围，不剧透未知盲区"},
+                        {"id": "first", "title": "第一人称「我」", "subtitle": "贴身心理独白", "prompt_text": "第一人称（「我」）贴身视角，突出心理反应与感官冲击，严禁上帝视角剧透"},
+                        {"id": "third", "title": "第三人称电影镜头", "subtitle": "主角名字 · 镜头感", "prompt_text": "第三人称贴身电影镜头视角（围绕主角行动与视野推演，保持战争迷雾）"},
+                    ],
+                },
+            ],
+            "notes_enabled": True,
+            "notes_label": "补充期望剧情、出场 NPC 或特殊规则（可选）",
+            "notes_placeholder": "例：希望开场有可靠搭档同行 / 侧重潜行与心理博弈 / 希望节奏更紧凑...",
+            "notes_prompt_prefix": "**【补充开局要求】**\n",
+            "prompt_template": (
+                "{{world}}\n\n"
+                "{{protagonist}}\n\n"
+                "**【开局参数】**\n"
+                "- **剧情节奏**：{{tone}}\n"
+                "- **危机难度**：{{difficulty}}\n"
+                "- **叙事视角**：{{pov}}{{notes_block}}\n\n"
+                "请严格遵循以上设定，直接用极具画面感的第一幕拉开序幕，并在文末给出 4 个能真正改变局势的差异化行动选项。"
+            ),
+            "start_button_label": "开始极速跑团",
+        }
+    )
+
+
+def build_fast_trpg_setup_deck_en() -> Dict[str, Any]:
+    """Quick TRPG interactive new-chat setup deck (en-US)."""
+    return normalize_setup_deck(
+        {
+            "version": 1,
+            "enabled": True,
+            "template_id": "fast_trpg_setup",
+            "header": {
+                "title": "Quick TRPG · Instant Setup",
+                "subtitle": "Pick a world, protagonist edge, and pacing to launch Scene 1—or type any custom idea below",
+                "badge": "Quick D20",
+                "tags": ["Instant Start", "Dynamic Checks", "Free Sandbox"],
+            },
+            "sections": [
+                {
+                    "id": "world",
+                    "title": "1. Choose World & Scenario",
+                    "subtitle": "Pick a preset or build your own world",
+                    "layout": "cards_3",
+                    "default_option_id": "ashbell",
+                    "options": [
+                        {
+                            "id": "ashbell",
+                            "title": "Saintess in the Alley",
+                            "badge": "Dark Fantasy",
+                            "subtitle": "Rainy Steam · Escape",
+                            "description": "Rain-lashed steam undercity at night; stumble upon a drenched silver-haired novice saintess hunted by Church inquisitors.",
+                            "prompt_text": "**[Opening Scenario: Saintess in the Alley (Dark Fantasy)]**\n- **Opening Hook**: Rain-lashed steam undercity at night. Slowed by an old wound, I round a clocktower alley corner and stumble upon a drenched silver-haired novice saintess cornered by black-cloaked Church inquisitors.",
+                        },
+                        {
+                            "id": "fogport",
+                            "title": "Stalled Clocks of Fogport",
+                            "badge": "Mystery",
+                            "subtitle": "1926 Island · Anomaly",
+                            "description": "November 1926, an isolated island fishing village swallowed by sea mist; every clock inside the watchmaker's manor stopped at 00:07.",
+                            "prompt_text": "**[Opening Scenario: Stalled Clocks of Fogport (Mystery)]**\n- **Opening Hook**: November 1926, an isolated island fishing town sealed by sea mist. Carrying a brass kerosene lantern, I push open the watchmaker's iron gate—embers still glow in the hearth, yet every clock inside is frozen at 00:07.",
+                        },
+                        {
+                            "id": "xianxia",
+                            "title": "Demon Mole in Taixu Sect",
+                            "badge": "Xianxia",
+                            "subtitle": "Undercover · High Stakes",
+                            "description": "Sneak into the forbidden ninth-floor archive to steal the Sect Sword Seal, only to find your aloof Grandmaster polishing her blade.",
+                            "prompt_text": "**[Opening Scenario: Demon Mole in Taixu Sect (Xianxia)]**\n- **Opening Hook**: I am an undercover disciple planted inside the righteous Taixu Sword Pavilion. Tonight I slip into the forbidden ninth-floor archive for the Sect Sword Seal, only to meet my supposedly secluded Grandmaster polishing her blade alone under the moon.",
+                        },
+                        {
+                            "id": "cyberpunk",
+                            "title": "Neon Chrome Hunter",
+                            "badge": "Cyberpunk",
+                            "subtitle": "2089 Black Market · Heist",
+                            "description": "Acid-rain abandoned ripperdoc clinic; your chip client is dead on the table as corporate gunship sirens echo outside.",
+                            "prompt_text": "**[Opening Scenario: Neon Chrome Hunter (Cyberpunk)]**\n- **Opening Hook**: 2089 undercity black market. I arrive at an abandoned ripperdoc clinic to hand off an encrypted shard, only to find the client dead on the operating table while corporate aerial gunship sirens close in outside.",
+                        },
+                        {
+                            "id": "urban_rules",
+                            "title": "Midnight Last Train",
+                            "badge": "Urban Horror",
+                            "subtitle": "Locked Car · Strange Rules",
+                            "description": "Board an unlisted midnight subway train; the doors lock into pitch-black tunnels as the PA announces three unbreakable rules.",
+                            "prompt_text": "**[Opening Scenario: Midnight Last Train (Urban Horror)]**\n- **Opening Hook**: Working late, I accidentally board an unlisted midnight subway train. The doors lock into pitch-black tunnels as the intercom crackles to life with three passenger rules that must never be broken.",
+                        },
+                        {
+                            "id": "custom_world",
+                            "title": "Free Sandbox / Custom World",
+                            "badge": "Custom",
+                            "subtitle": "Any Setting or Fandom",
+                            "description": "Define your own worldbuilding, fandom setting, and opening hook.",
+                            "custom_fields": [
+                                {
+                                    "key": "world_setting",
+                                    "label": "Worldview & Genre",
+                                    "kind": "text",
+                                    "default_value": "Original high-freedom fantasy & mystery sandbox",
+                                    "placeholder": "e.g., Warhammer 40K hive city / Modern urban esper / Frontier tavern...",
+                                },
+                                {
+                                    "key": "opening_hook",
+                                    "label": "Desired Opening Hook",
+                                    "kind": "textarea",
+                                    "default_value": "Open directly in the middle of a sudden high-tension crisis",
+                                    "placeholder": "Describe where Scene 1 starts, the conflict, or mysterious hook...",
+                                },
+                            ],
+                            "prompt_text": "**[Worldview & Genre]**: {{world_setting}}\n- **Opening Hook**: {{opening_hook}}",
+                        },
+                    ],
+                },
+                {
+                    "id": "protagonist",
+                    "title": "2. Protagonist Role & Edge",
+                    "subtitle": "Shapes your opening role and signature strengths",
+                    "layout": "cards_4",
+                    "default_option_id": "auto_fit",
+                    "options": [
+                        {
+                            "id": "auto_fit",
+                            "title": "Auto-Fit Scenario Role",
+                            "subtitle": "Jump straight in",
+                            "description": "Automatically tailor starting identity, gear, and footing to fit the chosen world.",
+                            "prompt_text": "**[Protagonist Role]**: Scenario-tailored protagonist starting with setting-appropriate gear and situational footing.",
+                        },
+                        {
+                            "id": "tactician",
+                            "title": "Tactician / Investigator",
+                            "subtitle": "Sharp Eye · Outsmart",
+                            "description": "Excels at reading micro-expressions, stealth tailing, clue synthesis, and persuasion.",
+                            "prompt_text": "**[Protagonist Role: Tactician / Investigator]**\n- **Specialty**: Keen deduction, reading tells, stealth reconnaissance, and social leverage; avoids brute-force brawls.",
+                        },
+                        {
+                            "id": "vanguard",
+                            "title": "Vanguard / Fighter",
+                            "subtitle": "High Reflex · Direct Force",
+                            "description": "Battle-hardened operative skilled in close-quarters combat, hardware, and forced breakthroughs.",
+                            "prompt_text": "**[Protagonist Role: Vanguard / Fighter]**\n- **Specialty**: Fast reflexes, close-quarters combat, weapon mastery, and decisive breakthroughs under pressure; vulnerable to subtle traps or deceit.",
+                        },
+                        {
+                            "id": "custom_hero",
+                            "title": "Custom Protagonist",
+                            "subtitle": "Custom Name · Traits",
+                            "description": "Specify your callsign, specialty, quirk, or signature keepsake.",
+                            "custom_fields": [
+                                {
+                                    "key": "hero_name",
+                                    "label": "Name / Callsign",
+                                    "kind": "text",
+                                    "default_value": "Auto-generated to fit the setting",
+                                    "placeholder": "e.g., Kael / Unit-09 / Apprentice Elena...",
+                                },
+                                {
+                                    "key": "hero_traits",
+                                    "label": "Traits & Signature Item",
+                                    "kind": "text",
+                                    "default_value": "Quick-witted, carrying a mysterious keepsake",
+                                    "placeholder": "e.g., Ex-coroner hacker with an old thermal cyber-eye...",
+                                },
+                            ],
+                            "prompt_text": "**[Protagonist Role]**: {{hero_name}} ({{hero_traits}})",
+                        },
+                    ],
+                },
+                {
+                    "id": "tone",
+                    "title": "Story Tone & Pacing",
+                    "layout": "compact_grid",
+                    "default_option_id": "suspense",
+                    "options": [
+                        {"id": "suspense", "title": "High-Stakes Tension", "subtitle": "Relentless · Sharp Conflict", "prompt_text": "High-Stakes Tension (fast pacing, immediate threats and pressure)"},
+                        {"id": "immersive", "title": "Atmospheric Slow-Burn", "subtitle": "Rich Detail · Deep Hooks", "prompt_text": "Atmospheric Slow-Burn (rich sensory worldbuilding, NPC nuance, hidden mysteries)"},
+                        {"id": "lighthearted", "title": "Lively Adventure", "subtitle": "Witty · Clever Twists", "prompt_text": "Lively Adventure (energetic pacing, lively banter, surprising reversals)"},
+                    ],
+                },
+                {
+                    "id": "difficulty",
+                    "title": "Stakes & Difficulty",
+                    "layout": "compact_grid",
+                    "default_option_id": "standard",
+                    "options": [
+                        {"id": "casual", "title": "Story-Focused", "subtitle": "Forgiving Checks", "prompt_text": "Story-Focused (forgiving checks, emphasizes roleplay and discovery)"},
+                        {"id": "standard", "title": "Balanced Stakes", "subtitle": "Real Consequences", "prompt_text": "Balanced Stakes (active foes, tactical give-and-take, meaningful costs on failure)"},
+                        {"id": "hardcore", "title": "Hardcore Survival", "subtitle": "No Plot Armor", "prompt_text": "Hardcore Survival (zero plot armor, scarce supplies, severe defeat or injury risks)"},
+                    ],
+                },
+                {
+                    "id": "pov",
+                    "title": "Narrative POV",
+                    "layout": "compact_grid",
+                    "default_option_id": "second",
+                    "options": [
+                        {"id": "second", "title": "Second Person (You)", "subtitle": "Classic Immersive TRPG", "prompt_text": "Second-person ('you') POV, strictly bounded by immediate sensory awareness"},
+                        {"id": "first", "title": "First Person (I)", "subtitle": "Visceral Inner Monologue", "prompt_text": "First-person ('I') POV, intimate thoughts and immediate sensory tension without spoilers"},
+                        {"id": "third", "title": "Third Person (Cinematic)", "subtitle": "Over-the-Shoulder Camera", "prompt_text": "Close third-person cinematic camera following the protagonist with strict fog-of-war"},
+                    ],
+                },
+            ],
+            "notes_enabled": True,
+            "notes_label": "Extra Plot Wishes, NPCs, or House Rules (Optional)",
+            "notes_placeholder": "e.g., Start with an uneasy partner / Focus on stealth & mind games / Keep the culprit hidden...",
+            "notes_prompt_prefix": "**[Extra Opening Requests]**\n",
+            "prompt_template": (
+                "{{world}}\n\n"
+                "{{protagonist}}\n\n"
+                "**[Session Settings]**\n"
+                "- **Tone & Pacing**: {{tone}}\n"
+                "- **Stakes & Difficulty**: {{difficulty}}\n"
+                "- **Narrative POV**: {{pov}}{{notes_block}}\n\n"
+                "Follow the setup above strictly. Open Scene 1 immediately with vivid cinematic detail in English, and end with 4 distinct action choices that meaningfully shift the situation."
+            ),
+            "start_button_label": "Start Quick TRPG",
+        }
+    )
+
+
 def get_setup_deck_templates(lang: str = "zh-CN") -> List[Dict[str, Any]]:
     """Return built-in transparent setup_deck templates for editors."""
     is_en = str(lang or "").lower().startswith("en")
     return [
+        {
+            "id": "fast_trpg_setup",
+            "name": "Quick TRPG Instant Setup Deck" if is_en else "极速跑团 · 快速开局引导页",
+            "description": "Guided scenario, protagonist role, tone, difficulty, and POV setup deck for rapid TRPG starts." if is_en else "包含题材剧本选卡、主角定位、节奏难度与叙事视角选择，点击即可秒开第一幕。",
+            "setup_deck": build_fast_trpg_setup_deck_en() if is_en else build_fast_trpg_setup_deck(),
+        },
         {
             "id": "swat2_setup",
             "name": "SWAT2 Full Dual-Faction Setup Deck" if is_en else "特警2 完整双阵营/守卫潜入交互开局页",

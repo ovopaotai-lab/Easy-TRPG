@@ -8,6 +8,11 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 
 from backend.api.chats import stream_trpg_generation
+from backend.content.catalog import (
+    get_advanced_trpg_scenario_summaries,
+    normalize_lang,
+    resolve_effective_project_for_chat,
+)
 from backend.core.auth import get_current_user
 from backend.core.prompt_builder import import_sillytavern_preset
 from backend.core.security import sanitize_id
@@ -69,7 +74,8 @@ def switch_active_swipe(
     if idx < 0 or idx >= len(swipes):
         raise HTTPException(status_code=400, detail="候选索引越界")
     prev_state = msgs[cur_i - 1].get("state_snapshot") if cur_i > 0 else {}
-    proj = db.get_project(chat["project_id"]) or {}
+    lang = normalize_lang((db.get_settings() or {}).get("language"))
+    proj = resolve_effective_project_for_chat(db.get_project(chat["project_id"]) or {}, chat, lang=lang)
     recomputed_state, _ = apply_ai_output_to_state(prev_state, swipes[idx]["content"])
     recomputed_state, _ = apply_rule_engine_stats_to_state(
         recomputed_state,
@@ -104,7 +110,8 @@ def roll_dice_for_chat(chat_id: str, payload: Dict[str, Any], username: str = De
     chat = db.get_chat_full(cid)
     if not chat:
         raise HTTPException(status_code=404, detail="对话不存在")
-    proj = db.get_project(chat["project_id"]) or {}
+    lang = normalize_lang((db.get_settings() or {}).get("language"))
+    proj = resolve_effective_project_for_chat(db.get_project(chat["project_id"]) or {}, chat, lang=lang)
     ruleset = str(payload.get("ruleset") or proj.get("ruleset") or "d20")
     expr = str(payload.get("expression") or ("1d100" if ruleset == "d100" else ("2d6" if ruleset == "2d6" else "1d20")))
     try:
@@ -126,7 +133,8 @@ def get_chat_state(chat_id: str, username: str = Depends(get_current_user)):
     chat = db.get_chat_full(sanitize_id(chat_id))
     if not chat:
         raise HTTPException(status_code=404, detail="对话不存在")
-    proj = db.get_project(chat["project_id"]) or {}
+    lang = normalize_lang((db.get_settings() or {}).get("language"))
+    proj = resolve_effective_project_for_chat(db.get_project(chat["project_id"]) or {}, chat, lang=lang)
     return {"status": "ok", "state": empty_game_state(chat.get("active_state") or proj.get("initial_state"))}
 
 
@@ -137,7 +145,8 @@ def update_chat_state(chat_id: str, payload: Dict[str, Any], username: str = Dep
     chat = db.get_chat_full(cid)
     if not chat:
         raise HTTPException(status_code=404, detail="对话不存在")
-    proj = db.get_project(chat["project_id"]) or {}
+    lang = normalize_lang((db.get_settings() or {}).get("language"))
+    proj = resolve_effective_project_for_chat(db.get_project(chat["project_id"]) or {}, chat, lang=lang)
     new_state = empty_game_state(payload.get("state") or payload)
     new_state, _ = apply_rule_engine_stats_to_state(new_state, resolve_project_rule_engine(proj), is_init=False)
     active_nid = chat.get("active_node_id")
@@ -298,6 +307,13 @@ def list_rule_templates(username: str = Depends(get_current_user)):
 def list_setup_deck_templates(lang: Optional[str] = None, username: str = Depends(get_current_user)):
     eff_lang = lang or str((get_user_db(username).get_settings() or {}).get("language") or "zh-CN")
     return {"status": "ok", "templates": get_setup_deck_templates(lang=eff_lang)}
+
+
+@router.get("/api/trpg/scenarios")
+def list_advanced_trpg_scenarios(lang: Optional[str] = None, username: str = Depends(get_current_user)):
+    db = get_user_db(username)
+    eff_lang = normalize_lang(lang or (db.get_settings() or {}).get("language"))
+    return {"status": "ok", "language": eff_lang, "scenarios": get_advanced_trpg_scenario_summaries(eff_lang)}
 
 
 @router.post("/api/trpg/test_rule_engine")

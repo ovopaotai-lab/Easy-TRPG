@@ -8,7 +8,11 @@ import unittest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from backend.content.catalog import get_default_projects_map, get_explore_preset_apps
+from backend.content.catalog import (
+    get_advanced_trpg_scenarios,
+    get_default_projects_map,
+    get_explore_preset_apps,
+)
 from backend.content.swat2_preset_en import build_swat2_campaign_en
 from backend.trpg.formula_engine import evaluate_rule_engine_roll, resolve_project_rule_engine
 from backend.trpg.setup_deck import get_setup_deck_templates, render_setup_deck_prompt
@@ -24,22 +28,40 @@ class I18nGamesTests(unittest.TestCase):
 
         zh_explore = get_explore_preset_apps("zh-CN")
         en_explore = get_explore_preset_apps("en-US")
-        self.assertEqual(len(zh_explore), 6)
-        self.assertEqual(len(en_explore), 6)
-        self.assertEqual([p["id"] for p in zh_explore], [p["id"] for p in en_explore])
+        self.assertEqual([p["id"] for p in zh_explore], ["camp_swat_defeat_2"])
+        self.assertEqual([p["id"] for p in en_explore], ["camp_swat_defeat_2"])
+        self.assertEqual(en_explore[0]["name"], "SWAT Defeat Simulator 2")
 
-        en_titles = [p["name"] for p in en_explore]
-        self.assertIn("SWAT Defeat Simulator 2", en_titles)
-        self.assertIn("Ashbell Belfry: Saintess & Inquisitor", en_titles)
+        zh_scenarios = get_advanced_trpg_scenarios("zh-CN")
+        en_scenarios = get_advanced_trpg_scenarios("en-US")
+        expected_ids = [
+            "camp_ashbell",
+            "camp_fogport",
+            "camp_swordspy",
+            "camp_neon2089",
+            "camp_frontier_party",
+        ]
+        self.assertEqual([p["id"] for p in zh_scenarios], expected_ids)
+        self.assertEqual([p["id"] for p in en_scenarios], expected_ids)
+        self.assertIn("Ashbell Belfry: Saintess & Inquisitor", [p["name"] for p in en_scenarios])
 
-        # Ensure bundled character cards and zero "旅人" leaks across both catalogs
-        for catalog in (list(zh_defaults.values()) + zh_explore, list(en_defaults.values()) + en_explore):
+        # Ensure preserved scenario content and zero "旅人" leaks across both catalogs
+        for catalog in (
+            list(zh_defaults.values()) + zh_explore + zh_scenarios,
+            list(en_defaults.values()) + en_explore + en_scenarios,
+        ):
             for proj in catalog:
                 raw_text = repr(proj)
                 self.assertNotIn("旅人", raw_text)
-        for p in en_explore:
-            if p["id"] != "camp_swat_defeat_2":
-                self.assertTrue(p.get("bundled_cards"), f"Missing EN bundled cards for {p['id']}")
+        for p_zh, p_en in zip(zh_scenarios, en_scenarios):
+            self.assertTrue(p_zh.get("world_book"), f"Missing ZH world_book for {p_zh['id']}")
+            self.assertTrue(p_en.get("world_book"), f"Missing EN world_book for {p_en['id']}")
+            self.assertTrue(p_zh.get("initial_state"), f"Missing ZH initial_state for {p_zh['id']}")
+            self.assertTrue(p_en.get("initial_state"), f"Missing EN initial_state for {p_en['id']}")
+            self.assertTrue(p_zh.get("bundled_cards"), f"Missing ZH bundled_cards for {p_zh['id']}")
+            self.assertTrue(p_en.get("bundled_cards"), f"Missing EN bundled_cards for {p_en['id']}")
+            self.assertTrue(p_zh.get("opening_greetings"), f"Missing ZH opening_greetings for {p_zh['id']}")
+            self.assertTrue(p_en.get("opening_greetings"), f"Missing EN opening_greetings for {p_en['id']}")
 
     def test_swat2_en_setup_deck_and_auto_dice(self) -> None:
         swat2_en = build_swat2_campaign_en()

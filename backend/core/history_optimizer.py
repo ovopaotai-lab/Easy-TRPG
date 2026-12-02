@@ -150,6 +150,39 @@ def preserve_latest_assistant_turn(raw_text: str) -> str:
     return strip_distilled_artifact_tags(strip_thinking_blocks(raw_text or "")).strip()
 
 
+def has_structured_game_panel(raw_text: str) -> bool:
+    """Return True if an assistant turn contains full status/panel UI or trailing action choices."""
+    baseline = preserve_latest_assistant_turn(raw_text)
+    if not baseline:
+        return False
+    if re.search(r"<details\b[^>]*>", baseline, re.IGNORECASE) and (
+        _SUMMARY_RE.search(baseline)
+        or _PANEL_SUMMARY_RE.search(baseline)
+        or _STAT_BODY_CUE_RE.search(baseline)
+    ):
+        return True
+    if _FULLWIDTH_STATUS_RE.search(baseline) or _BALANCED_XML_PANEL_RE.search(baseline):
+        return True
+    if re.search(r"</?(?:status|state_patch)\b", baseline, re.IGNORECASE):
+        return True
+    if _HTML_TOK_RE.search(baseline) and _HTML_STATUS_CUES_RE.search(baseline):
+        return True
+    for m in _FENCED_CODE_RE.finditer(baseline):
+        lang = (m.group(1) or "").strip().lower()
+        body = m.group(2) or ""
+        if lang in _CODE_FENCE_LANGS or (
+            not lang and (re.search(r"<(?:div|table|style|span|section|svg)\b", body, re.I) or len(_STAT_BODY_CUE_RE.findall(body)) >= 2)
+        ):
+            return True
+    if any(_BOX_TOP_RE.match(ln) for ln in baseline.splitlines()):
+        return True
+    if re.search(r"(?:行动推荐|行动选项|Recommended Actions)", baseline, re.IGNORECASE):
+        return True
+    if len(baseline) - len(_strip_trailing_choices(baseline)) >= 40:
+        return True
+    return False
+
+
 def _looks_like_panel_summary(summary_text: str) -> bool:
     plain = re.sub(r"<[^>]+>", "", summary_text or "").strip()
     if not plain:
@@ -454,13 +487,37 @@ def optimize_history_for_prompt(
     messages: List[Dict[str, Any]],
     *,
     enabled: bool,
+    keep_full_turns: Optional[int] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """
     Return shallow-copied messages where older assistant turns keep only narrative prose
-    while the newest assistant turn preserves its complete status bar & formatting code.
+    while recent assistant turns preserve complete status bars & formatting templates
+    (adaptive 1..3 full exemplars, anchoring on intact structured turns to avoid few-shot collapse).
     """
     msgs = list(messages or [])
-    last_asst_idx = max((i for i, m in enumerate(msgs) if m.get("role") == "assistant"), default=-1)
+    asst_indices = [i for i, m in enumerate(msgs) if m.get("role") == "assistant"]
+    last_asst_idx = asst_indices[-1] if asst_indices else -1
+
+    if keep_full_turns is not None:
+        target_keep = max(1, int(keep_full_turns))
+    elif len(asst_indices) >= 8:
+        target_keep = 3
+    elif len(asst_indices) >= 4:
+        target_keep = 2
+    else:
+        target_keep = 1
+
+    keep_full_indices: set[int] = set()
+    if enabled and asst_indices:
+        keep_full_indices.add(last_asst_idx)
+        panel_kept = 0
+        for idx in reversed(asst_indices):
+            raw_cand = str(msgs[idx].get("content") or msgs[idx].get("prompt_content") or "")
+            if has_structured_game_panel(raw_cand):
+                keep_full_indices.add(idx)
+                panel_kept += 1
+                if panel_kept >= target_keep:
+                    break
 
     raw_tokens = 0
     opt_tokens = 0
@@ -475,7 +532,7 @@ def optimize_history_for_prompt(
         raw_tokens += estimate_tokens(base_prompt)
 
         if enabled and role == "assistant":
-            if i == last_asst_idx:
+            if i in keep_full_indices:
                 effective = preserve_latest_assistant_turn(raw_source) or base_prompt
             else:
                 effective = strip_formatted_game_card_turn(raw_source)
@@ -495,5 +552,6 @@ def optimize_history_for_prompt(
         "optimized_history_tokens": opt_tokens,
         "saved_tokens": max(0, raw_tokens - opt_tokens),
         "kept_latest_full": last_asst_idx >= 0,
+        "kept_full_turns": len(keep_full_indices),
     }
     return out, stats

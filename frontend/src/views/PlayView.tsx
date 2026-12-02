@@ -15,7 +15,10 @@ import {
   Menu,
   Minimize2,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   PanelRight,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -109,6 +112,7 @@ function getMessageChoices(msg: ChatMessage): ActionChoice[] {
 export function PlayView() {
   const {
     projects,
+    advancedScenarios,
     activeProjectId,
     chats,
     activeChat,
@@ -116,15 +120,10 @@ export function PlayView() {
     settings,
     localModels,
     remoteModels,
-    isStreaming,
-    streamingChatId,
-    streamingReplaceMsgId,
-    streamingText,
-    streamingStatus,
+    streamingByChat,
     lastCacheHitTokens,
-    liveAutoDiceRoll,
-    liveAutoDiceChatId,
     engineDiagnosis,
+    engineDiagnosisChatId,
     experienceMode,
     lang,
     selectProject,
@@ -132,6 +131,7 @@ export function PlayView() {
     refreshChats,
     refreshProjectsAndExplore,
     createNewChat,
+    launchAdvancedScenario,
     sendMessage,
     stopGeneration,
     triggerSwipeGenerate,
@@ -150,6 +150,24 @@ export function PlayView() {
   const [inspectorRequestedTab, setInspectorRequestedTab] = useState<InspectorTab | null>(null);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [showLeftSidebar, setShowLeftSidebar] = useState<boolean>(() => {
+    try {
+      return typeof window !== "undefined" ? window.localStorage.getItem("easy_trpg_left_sidebar") !== "0" : true;
+    } catch {
+      return true;
+    }
+  });
+  const toggleLeftSidebar = () => {
+    setShowLeftSidebar((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("easy_trpg_left_sidebar", next ? "1" : "0");
+      } catch {
+        // ignore storage failures
+      }
+      return next;
+    });
+  };
   const [selectedImgs, setSelectedImgs] = useState<string[]>([]);
   const [selectedVideos, setSelectedVideos] = useState<
     Array<{
@@ -170,6 +188,7 @@ export function PlayView() {
   const [editingText, setEditingText] = useState("");
   const [choicesCollapsed, setChoicesCollapsed] = useState(false);
   const [rerollingChoices, setRerollingChoices] = useState(false);
+  const [expandedScenarioIds, setExpandedScenarioIds] = useState<Record<string, boolean>>({});
   const [composerExpanded, setComposerExpanded] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [selectedCards, setSelectedCards] = useState<CharacterCard[]>([]);
@@ -180,8 +199,6 @@ export function PlayView() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastScrolledChatIdRef = useRef<string | null>(null);
   const pendingUserScrollRef = useRef<boolean>(false);
-  const isStreamingRef = useRef<boolean>(isStreaming);
-  isStreamingRef.current = isStreaming;
   const wasStreamingRef = useRef<boolean>(false);
   const suppressScrollAdjustRef = useRef<boolean>(false);
   const userInteractedScrollRef = useRef<boolean>(false);
@@ -192,6 +209,16 @@ export function PlayView() {
   const importChatInputRef = useRef<HTMLInputElement>(null);
   const headerMenuRef = useRef<HTMLDivElement>(null);
   const activeProj = projects.find((p) => p.id === activeProjectId);
+  const activeChatId = activeChat?.id || null;
+  const activeStream = activeChatId ? streamingByChat[activeChatId] : undefined;
+  const isStreaming = Boolean(activeStream);
+  const streamingReplaceMsgId = activeStream?.replaceMsgId ?? null;
+  const streamingText = activeStream?.text ?? "";
+  const streamingStatus = activeStream?.status ?? "";
+  const liveAutoDiceRoll = activeStream?.liveAutoDiceRoll ?? null;
+  const isStreamingRef = useRef<boolean>(false);
+  isStreamingRef.current = isStreaming;
+  const wasStreamingChatIdRef = useRef<string | null>(null);
   const hasAnyModel = Boolean(settings?.model || localModels.length > 0 || remoteModels.length > 0 || settings?.has_api_key);
   const chatParamEntries = useMemo(
     () =>
@@ -282,10 +309,10 @@ export function PlayView() {
   const latestAsstId = lastMsg && lastMsg.role === "assistant" ? lastMsg.id : null;
 
   const latestHudRoll = useMemo(() => {
-    if (isStreaming && (!streamingChatId || streamingChatId === activeChat?.id)) {
-      return liveAutoDiceRoll && liveAutoDiceChatId === activeChat?.id ? liveAutoDiceRoll : null;
+    if (isStreaming) {
+      return liveAutoDiceRoll;
     }
-    if (liveAutoDiceRoll && liveAutoDiceChatId === activeChat?.id) {
+    if (liveAutoDiceRoll) {
       return liveAutoDiceRoll;
     }
     const msgs = activeChat?.messages || [];
@@ -302,7 +329,7 @@ export function PlayView() {
       return null;
     }
     return last.dice_rolls && last.dice_rolls.length > 0 ? last.dice_rolls[last.dice_rolls.length - 1] : null;
-  }, [activeChat?.id, activeChat?.messages, isStreaming, streamingChatId, liveAutoDiceRoll, liveAutoDiceChatId]);
+  }, [activeChat?.id, activeChat?.messages, isStreaming, liveAutoDiceRoll]);
 
   useEffect(() => {
     const chatId = activeChat?.id || null;
@@ -366,14 +393,22 @@ export function PlayView() {
 
   useLayoutEffect(() => {
     const prevStreaming = wasStreamingRef.current;
+    const prevStreamingChatId = wasStreamingChatIdRef.current;
     wasStreamingRef.current = isStreaming;
+    wasStreamingChatIdRef.current = isStreaming ? activeChatId : null;
 
     if (!prevStreaming && isStreaming) {
       virtualizer.cancelScroll();
       return;
     }
 
-    if (prevStreaming && !isStreaming && activeChat?.id === lastScrolledChatIdRef.current) {
+    if (
+      prevStreaming &&
+      !isStreaming &&
+      prevStreamingChatId &&
+      prevStreamingChatId === activeChatId &&
+      activeChatId === lastScrolledChatIdRef.current
+    ) {
       virtualizer.cancelScroll();
       const el = scrollRef.current;
       if (!el) return;
@@ -775,9 +810,12 @@ export function PlayView() {
         <button
           type="button"
           onClick={() => {
+            const skipOpening = Boolean(
+              activeProj?.guided_meta?.skip_auto_opening || activeProj?.setup_deck?.enabled
+            );
             createNewChat(
               activeProjectId,
-              activeProj?.guided_meta?.skip_auto_opening ? undefined : activeProj?.opening_greetings?.[0]?.content
+              skipOpening ? undefined : activeProj?.opening_greetings?.[0]?.content
             );
             if (isMobile) setMobileSidebarOpen(false);
           }}
@@ -836,11 +874,22 @@ export function PlayView() {
                 if (isMobile) setMobileSidebarOpen(false);
               }}
             >
-              <div className="truncate flex-1">{cleanDisplayTitle(c.title) || c.title}</div>
+              <div className="truncate flex-1 flex items-center gap-1.5 min-w-0">
+                {Boolean(streamingByChat[c.id]) && (
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full animate-pulse"
+                    style={{ background: "var(--accent)" }}
+                  />
+                )}
+                <span className="truncate">{cleanDisplayTitle(c.title) || c.title}</span>
+              </div>
               <button
                 type="button"
                 onClick={async (e) => {
                   e.stopPropagation();
+                  if (streamingByChat[c.id]) {
+                    await stopGeneration(c.id);
+                  }
                   await apiFetch(`/api/chats/${c.id}`, { method: "DELETE" });
                   await useAppStore.getState().refreshChats(activeProjectId);
                 }}
@@ -859,12 +908,14 @@ export function PlayView() {
   return (
     <div className="flex h-full overflow-hidden">
       {/* Left Sidebar: Projects & Chats (Desktop) */}
-      <aside
-        className="hidden md:flex w-64 shrink-0 flex-col border-r"
-        style={{ borderColor: "var(--border-subtle)", background: "var(--bg-panel)" }}
-      >
-        {renderSidebarBody(false)}
-      </aside>
+      {showLeftSidebar && (
+        <aside
+          className="hidden md:flex w-64 shrink-0 flex-col border-r"
+          style={{ borderColor: "var(--border-subtle)", background: "var(--bg-panel)" }}
+        >
+          {renderSidebarBody(false)}
+        </aside>
+      )}
 
       {/* Mobile Slide-Over Sidebar */}
       {mobileSidebarOpen && (
@@ -910,6 +961,40 @@ export function PlayView() {
               style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
             >
               <Menu className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={toggleLeftSidebar}
+              aria-label={
+                showLeftSidebar
+                  ? lang === "en-US"
+                    ? "Collapse chat sidebar"
+                    : "收起左侧对话列表"
+                  : lang === "en-US"
+                  ? "Expand chat sidebar"
+                  : "展开左侧对话列表"
+              }
+              title={
+                showLeftSidebar
+                  ? lang === "en-US"
+                    ? "Collapse chat sidebar"
+                    : "收起左侧对话列表"
+                  : lang === "en-US"
+                  ? "Expand chat sidebar"
+                  : "展开左侧对话列表"
+              }
+              className="hidden md:inline-flex shrink-0 items-center justify-center rounded-lg border p-1.5 transition hover:opacity-85"
+              style={{
+                borderColor: !showLeftSidebar ? "var(--accent)" : "var(--border-subtle)",
+                background: !showLeftSidebar ? "var(--accent-soft)" : "transparent",
+                color: !showLeftSidebar ? "var(--accent)" : "var(--text-secondary)",
+              }}
+            >
+              {showLeftSidebar ? (
+                <PanelLeftClose className="h-3.5 w-3.5" />
+              ) : (
+                <PanelLeftOpen className="h-3.5 w-3.5" />
+              )}
             </button>
             <span className="font-semibold truncate">{cleanDisplayTitle(activeChat?.title) || activeProj?.name || "跑团舞台"}</span>
             {experienceMode === "pro" && activeChat?.context_tokens_est !== undefined && (
@@ -1001,7 +1086,7 @@ export function PlayView() {
               >
                 <Dices
                   className={`h-3 w-3 shrink-0 ${
-                    isStreaming && liveAutoDiceRoll && liveAutoDiceChatId === activeChat?.id ? "animate-pulse" : ""
+                    isStreaming && liveAutoDiceRoll ? "animate-pulse" : ""
                   }`}
                 />
                 <span className="font-mono font-semibold">{latestHudRoll.total}</span>
@@ -1011,7 +1096,8 @@ export function PlayView() {
             )}
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {Boolean(activeProj?.setup_deck?.enabled) &&
+            {(Boolean(activeProj?.setup_deck?.enabled) ||
+              (activeProj?.id === "proj_default" && advancedScenarios.length > 0)) &&
               displayMessages.length > 0 && (
                 <button
                   type="button"
@@ -1020,7 +1106,11 @@ export function PlayView() {
                   style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
                 >
                   <Plus className="h-3 w-3" />
-                  {t(lang, "play.setup")}
+                  {activeProj?.setup_deck?.enabled
+                    ? t(lang, "play.setup")
+                    : lang === "en-US"
+                    ? "Scenarios"
+                    : "选剧本"}
                 </button>
               )}
             <div ref={headerMenuRef} className="relative">
@@ -1198,14 +1288,223 @@ export function PlayView() {
           {displayMessages.length === 0 ? (
             activeProj?.setup_deck?.enabled ? (
               <InteractiveSetupDeck
+                key={`${activeProj.id}:${activeChat?.id || "new"}`}
                 config={activeProj.setup_deck}
                 onStart={(promptText) => handleSend(promptText)}
                 onFillInput={(promptText) => {
                   setInput(promptText);
-                  notify("已填入底部输入框");
+                  notify(lang === "en-US" ? "Filled into input box" : "已填入底部输入框");
                 }}
                 disabled={isStreaming}
               />
+            ) : activeProj?.id === "proj_default" && advancedScenarios.length > 0 ? (
+              <div className="mx-auto max-w-4xl py-3 sm:py-6 space-y-4">
+                <div className="text-center space-y-1">
+                  <h3 className="text-lg font-bold tracking-wide">
+                    {lang === "en-US" ? "Advanced TRPG · Built-in Campaigns" : "高级跑团 · 内置完整跑团剧本"}
+                  </h3>
+                  <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                    {lang === "en-US"
+                      ? "All 5 full-rule campaigns (worldbook, state HUD, dice ruleset & companion cards) are built right in—or type freely below for a custom sandbox."
+                      : "已内置 5 套完整规则剧本（含独立世界书、数值状态栏、专属骰制与配套角色卡），点击即开局；也可直接在底部输入开启自由沙盒。"}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {advancedScenarios.map((sc) => {
+                    const isDetailOpen = Boolean(expandedScenarioIds[sc.id]);
+                    const ogs = sc.opening_greetings || [];
+                    return (
+                      <div
+                        key={sc.id}
+                        className="flex flex-col justify-between rounded-2xl border p-3.5 sm:p-4 transition"
+                        style={{ borderColor: "var(--border-subtle)", background: "var(--bg-panel)" }}
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <h4 className="text-sm sm:text-base font-semibold truncate">{sc.name}</h4>
+                                {sc.group_enabled && (
+                                  <span
+                                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium"
+                                    style={{ background: "var(--success-soft)", color: "var(--success)" }}
+                                  >
+                                    <Users className="h-2.5 w-2.5" />
+                                    {lang === "en-US" ? "Party" : "群聊小队"}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <span
+                              className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium"
+                              style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
+                            >
+                              {sc.category} · {String(sc.ruleset || "D20").toUpperCase()}
+                            </span>
+                          </div>
+
+                          <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                            {sc.description}
+                          </p>
+
+                          {sc.detailed_description?.trim() && (
+                            <div className="space-y-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedScenarioIds((prev) => ({
+                                    ...prev,
+                                    [sc.id]: !prev[sc.id],
+                                  }))
+                                }
+                                className="inline-flex items-center gap-1 text-[11px] font-medium hover:opacity-80"
+                                style={{ color: "var(--accent)" }}
+                              >
+                                <span>{isDetailOpen ? t(lang, "lib.hideDetails") : t(lang, "lib.details")}</span>
+                                {isDetailOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                              </button>
+                              {isDetailOpen && (
+                                <div
+                                  className="rounded-xl border px-3 py-2 text-[11px] leading-relaxed space-y-1"
+                                  style={{
+                                    borderColor: "var(--border-subtle)",
+                                    background: "var(--bg-elevated)",
+                                    color: "var(--text-secondary)",
+                                  }}
+                                >
+                                  {sc.detailed_description
+                                    .split(/\r?\n/)
+                                    .map((raw) => raw.trim())
+                                    .filter((line) => line && !line.startsWith("###"))
+                                    .map((line, idx) => {
+                                      const cleaned = line.replace(/^[-•]\s*/, "");
+                                      const m = cleaned.match(/^\*\*(.+?)\*\*[：:]\s*(.*)$/);
+                                      if (m) {
+                                        return (
+                                          <div key={idx}>
+                                            <strong style={{ color: "var(--text-primary)" }}>{m[1]}：</strong>
+                                            <span>{m[2]}</span>
+                                          </div>
+                                        );
+                                      }
+                                      return <div key={idx}>{cleaned.replace(/\*\*/g, "")}</div>;
+                                    })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {sc.tags?.length > 0 && (
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {sc.tags.map((tg) => (
+                                <span
+                                  key={tg}
+                                  className="rounded px-2 py-0.5 text-[10px]"
+                                  style={{ background: "var(--bg-elevated)", color: "var(--text-muted)" }}
+                                >
+                                  {tg}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div
+                          className={`mt-3.5 flex flex-wrap items-center gap-2 border-t pt-2.5 text-xs ${
+                            experienceMode === "pro" ? "justify-between" : "justify-end"
+                          }`}
+                          style={{ borderColor: "var(--border-subtle)" }}
+                        >
+                          {experienceMode === "pro" && (
+                            <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                              {lang === "en-US"
+                                ? `Lorebook ${sc.world_book_count} · Chars ${sc.bundled_cards_count}`
+                                : `世界书 ${sc.world_book_count} 条 · 角色卡 ${sc.bundled_cards_count} 张`}
+                            </span>
+                          )}
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            {ogs.length > 1 ? (
+                              ogs.map((og, idx) => (
+                                <button
+                                  key={og.id || idx}
+                                  type="button"
+                                  disabled={isStreaming}
+                                  onClick={() => launchAdvancedScenario(sc.id, og.id)}
+                                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition hover:brightness-105 disabled:opacity-50 ${
+                                    idx === 0 ? "" : "border"
+                                  }`}
+                                  style={
+                                    idx === 0
+                                      ? { background: "var(--accent)", color: "var(--accent-fg)" }
+                                      : { borderColor: "var(--border-strong)", color: "var(--text-primary)", background: "var(--bg-elevated)" }
+                                  }
+                                >
+                                  {idx === 0 && <Play className="h-3 w-3" />}
+                                  <span>{og.title || (lang === "en-US" ? `Opening ${idx + 1}` : `开局 ${idx + 1}`)}</span>
+                                </button>
+                              ))
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isStreaming}
+                                onClick={() => launchAdvancedScenario(sc.id, ogs[0]?.id)}
+                                className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition hover:brightness-105 disabled:opacity-50"
+                                style={{ background: "var(--accent)", color: "var(--accent-fg)" }}
+                              >
+                                <Play className="h-3.5 w-3.5" />
+                                <span>{t(lang, "lib.startPlay")}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  <div
+                    className="flex flex-col justify-between rounded-2xl border p-3.5 sm:p-4 transition"
+                    style={{ borderColor: "var(--border-subtle)", background: "var(--bg-elevated)" }}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-sm sm:text-base font-semibold" style={{ color: "var(--accent)" }}>
+                          {lang === "en-US" ? "Free Sandbox Advanced TRPG" : "自由沙盒高级跑团"}
+                        </h4>
+                        <span
+                          className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium"
+                          style={{ background: "var(--bg-panel)", color: "var(--text-muted)" }}
+                        >
+                          D20 · HUD
+                        </span>
+                      </div>
+                      <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                        {lang === "en-US"
+                          ? "Start with the full HP/stamina/gear/NPC HUD and D20 check system in an open custom world—or type your own premise below."
+                          : "启用完整生命/精力/装备/背包/NPC好感面板与 D20 检定引擎，按你的自定义设定或挂载角色卡直接开演。"}
+                      </p>
+                    </div>
+                    <div className="mt-3.5 flex justify-end border-t pt-2.5" style={{ borderColor: "var(--border-subtle)" }}>
+                      <button
+                        type="button"
+                        disabled={isStreaming}
+                        onClick={() =>
+                          handleSend(
+                            lang === "en-US"
+                              ? "Launch a free-form sandbox TRPG session: open a high-tension first scene dynamically tailored to my character card or setup."
+                              : "请开启自由沙盒高级跑团：根据我的角色卡或设定直接拉入充满张力的第一幕，并初始化状态面板。"
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-medium transition hover:brightness-105 disabled:opacity-50"
+                        style={{ borderColor: "var(--accent)", color: "var(--accent)", background: "var(--accent-soft)" }}
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        <span>{lang === "en-US" ? "Launch Sandbox" : "开启自由沙盒"}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
             ) : (
               <div className="mx-auto max-w-2xl py-4 sm:py-8 space-y-3 sm:space-y-4">
                 <div className="text-center space-y-1">
@@ -1286,7 +1585,9 @@ export function PlayView() {
                     >
                       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]" style={{ color: "var(--text-muted)" }}>
                         <span className="font-medium truncate min-w-0" style={{ color: isUser ? "var(--text-secondary)" : "var(--accent)" }}>
-                          {isUser ? t(lang, "play.player") : msg.speaker_name || activeProj?.name || "DM"}
+                          {isUser
+                            ? t(lang, "play.player")
+                            : msg.speaker_name || String(activeChat?.variables?._scenario_name || "") || activeProj?.name || "DM"}
                         </span>
                         {!isLive && (
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -1668,7 +1969,9 @@ export function PlayView() {
             </div>
           )}
 
-          {engineDiagnosis && <DiagnosisCard diagnosis={engineDiagnosis} />}
+          {engineDiagnosis && (!engineDiagnosisChatId || engineDiagnosisChatId === activeChatId) && (
+            <DiagnosisCard diagnosis={engineDiagnosis} />
+          )}
         </div>
 
         {/* Bottom Input Dock */}
@@ -1926,7 +2229,7 @@ export function PlayView() {
                   {isStreaming ? (
                     <button
                       type="button"
-                      onClick={stopGeneration}
+                      onClick={() => void stopGeneration(activeChatId || undefined)}
                       className="inline-flex h-7 sm:h-8 items-center gap-1.5 rounded-lg px-3 sm:px-3.5 text-xs font-medium"
                       style={{ background: "var(--danger)", color: "#fff" }}
                     >

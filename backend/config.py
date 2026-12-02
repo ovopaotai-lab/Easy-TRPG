@@ -295,8 +295,8 @@ STANDARD_UI_MODULES: List[Dict[str, Any]] = [
         "key": "行动选项",
         "type": "action_choices",
         "enabled": True,
-        "fields": "1. 稳健调查或交涉\n2. 高风险博弈行动 【🎲属性检定】\n3. 利用环境或道具破局\n4. 逆向奇招",
-        "desc": "文末输出唯一一次「你打算怎么做？」与 1.~4. 差异化选项。",
+        "fields": "1. 稳健交涉或常规推进\n2. 仅重大高危决策时才标 【🎲属性检定】\n3. 利用环境或道具破局\n4. 逆向奇招",
+        "desc": "文末输出唯一一次「你打算怎么做？」与 1.~4. 差异化选项；普通回合不要挂检定，仅重大决策才标【🎲属性检定】。",
         "v": 2,
     },
 ]
@@ -358,8 +358,8 @@ DEFAULT_UI_MODULES_EN: List[Dict[str, Any]] = [
         "key": "Action Options",
         "type": "action_choices",
         "enabled": True,
-        "fields": "1. Cautious investigation or negotiation\n2. High-risk tactical gamble [🎲Skill Check]\n3. Leverage environment or items\n4. Unconventional wildcard move",
-        "desc": "Output exactly one 'What do you do?' and 1.~4. distinct action options at the end.",
+        "fields": "1. Cautious conversation or routine action\n2. Major risky decision only: [🎲Skill Check]\n3. Leverage environment or items\n4. Unconventional wildcard move",
+        "desc": "Output exactly one 'What do you do?' and 1.~4. distinct options; do not attach [🎲Skill Check] on routine turns—only on major decisions.",
         "v": 2,
     },
 ]
@@ -378,8 +378,9 @@ STATUS_SUBMODULE_TYPES = {
 
 DEFAULT_GLOBAL_SYSTEM_PROTOCOL_PROMPT = (
     "【系统提示词 · 跑团协议】：\n"
-    "1. 【关键节点检定 & 失败推进】：\n"
-    "   - 普通对话与日常移动不挂检定；仅在生死搏杀、高危潜行、撬锁拆弹、识破谎言等关键转折点，在对应选项末尾标注 `【🎲属性检定】`。\n"
+    "1. 【仅重大决策检定（严禁每回合都判定） & 失败推进】：\n"
+    "   - 不要每回合都挂检定！日常对话、普通移动、整备休整、常规观察与无对抗探索直接推进，严禁带 `🎲`。\n"
+    "   - 仅当存在真正改变局势走向且伴随失败代价的重大决策/高危行动（生死搏杀、高危潜行、撬锁拆弹、关键谎言博弈、绝境突围等）时，才在对应高风险选项末尾标注 `【🎲属性检定】`；没有重大决策的普通回合，所有选项均不带骰标。\n"
     "   - 收到系统投骰结果后严格依据结果推演；检定失败不卡死剧情，以代价或新危机继续推进。\n\n"
     "2. 【思考推演 (`<think>...</think>`)】：\n"
     "   - 若开启思考，仅用 200~400 字提纲敲定时间跨度、NPC 独立动作与数值变化后立刻闭合 `</think>`。\n\n"
@@ -393,8 +394,9 @@ DEFAULT_GLOBAL_SYSTEM_PROTOCOL_PROMPT = (
 )
 DEFAULT_GLOBAL_SYSTEM_PROTOCOL_PROMPT_EN = (
     "[System Protocol · TRPG Engine Rules]:\n"
-    "1. [Key Checks & Fail-Forward]:\n"
-    "   - Routine talk or movement requires no check; only mark pivotal moments (combat, stealth, lockpicking, deception) with `[🎲Skill Check]` on the option.\n"
+    "1. [Major Decisions Only (Do NOT Roll Every Turn) & Fail-Forward]:\n"
+    "   - Never attach checks on every turn! Routine dialogue, travel, gear prep, casual observation, and unopposed actions advance cleanly with zero `🎲` tags.\n"
+    "   - Only tag high-risk options with `[🎲Skill Check]` when a genuine major decision with real failure stakes occurs (combat, risky stealth, lockpicking/defusing, pivotal deception, desperate escape).\n"
     "   - Respect system dice results strictly; failure never stalls the story—advance with costs or escalating threats.\n\n"
     "2. [Brief Planning (`<think>...</think>`)]:\n"
     "   - If enabled, keep internal planning concise (100-250 words) for pacing, NPC agency, and state deltas, then close `</think>` promptly.\n\n"
@@ -413,7 +415,7 @@ DEFAULT_FAST_TRPG_SYSTEM_PROMPT = (
     "【极速跑团导演规则】\n"
     "1. 第二人称（「你」）沉浸叙事，细致刻画光影、声响、动作与微表情；不抢说玩家台词。\n"
     "2. 主动推进与真实博弈：每回合实质推进至少一个完整事件节点；敌对势力拥有独立动机与果断执行力，失误或暴露即直接实施压制或升级危机。\n"
-    "3. 关键检定：仅在生死搏杀、高危潜行、拆弹撬锁、识破谎言等转折点选项末尾标注 `【🎲XX检定】`；失败以代价继续推进。\n"
+    "3. 仅重大决策检定（不要每回合都挂）：日常对话、移动、整备与常规观察严禁带骰标；仅在生死搏杀、高危潜行、拆弹撬锁、关键谎言博弈等重大决策选项末尾标注 `【🎲XX检定】`；失败以代价继续推进。\n"
     "4. 输出结构：\n"
     "   - 正文：直接输出 700~1300 字剧情正文（无标题）；\n"
     "   - 记忆锚点（200 字以内）：\n"
@@ -434,7 +436,7 @@ DEFAULT_FAST_TRPG_SYSTEM_PROMPT_EN = (
     "[Quick TRPG Director Rules]\n"
     "1. Write immersive second-person ('you') prose with vivid lighting, sound, motion, and micro-expressions; never speak or decide for the player.\n"
     "2. Active Pacing & Real Stakes: Advance at least one concrete plot beat per turn. Hostile forces act independently and decisively—mistakes or exposure trigger immediate pressure or escalation.\n"
-    "3. Key Checks: Mark only high-stakes combat, stealth, lockpicking, or deception choices with `[🎲Check]`; failures advance via costs.\n"
+    "3. Major Decisions Only (No Per-Turn Checks): Do NOT tag routine dialogue, movement, prep, or observation with dice; only tag pivotal high-risk choices (combat, stealth, lockpicking, deception) with `[🎲Check]`; failures advance via costs.\n"
     "4. Output Structure:\n"
     "   - Prose: 400-800 words of direct narrative prose (no headers);\n"
     "   - Memory Anchor (<150 words):\n"

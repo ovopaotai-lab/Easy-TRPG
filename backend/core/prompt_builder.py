@@ -369,18 +369,35 @@ async def assemble_kv_friendly_prompt(
     )
     selected_ids = {str(m.get("id") or "") for m in selected_history}
 
-    # Tier 3 Memory: FTS5 Episodic Recall from messages evicted outside active window
-    if len(selected_history) < len(history_messages):
+    # Tier 3 Memory: FTS5 Episodic Recall ONLY from older history turns evicted outside active window
+    evicted_ids = {str(m.get("id") or "") for m in history_messages if m.get("id")} - selected_ids
+    if evicted_ids:
         recalled = recall_episodic_snippets(
             db,
             chat_data["id"],
             user_display_text,
             excluded_node_ids=selected_ids,
+            allowed_node_ids=evicted_ids,
             limit=3,
         )
         recall_txt = format_episodic_recall_block(recalled, lang=lang_str)
         if recall_txt:
             tail_injections.append({"role": "system", "content": recall_txt})
+
+    # Format continuity directive when older turns had their UI panels stripped
+    if not is_free and opt_stats.get("optimized_turns", 0) > 0:
+        tail_injections.append(
+            {
+                "role": "system",
+                "content": (
+                    "[Format Continuity Requirement] To save context tokens, older turns had their status bars, collapsible panels (e.g. <details>), and action choices omitted while recent turns retain the full format. "
+                    "For THIS turn, you MUST still output the complete required structure after the narrative prose (all status/character/system panels and recommended actions) — NEVER stop early right after the prose or brief summary."
+                    if is_en
+                    else "【格式延续要求】为节省上下文，较早历史回合的状态栏、折叠面板（如 <details>）与行动推荐已被系统省略，仅最近回合保留完整格式范例。"
+                    "本回合回复必须按系统规则输出完整结构：写完正文与局势简述后，必须继续完整输出全部状态面板、角色信息、系统面板、记忆区与行动推荐，严禁写完正文或简述后提前结束。"
+                ),
+            }
+        )
 
     # Live Compact TRPG State Snapshot in Tail
     if active_state is not None and not is_free:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import importlib
 import time
 from typing import Any, Dict, List
 
@@ -18,7 +19,23 @@ from backend.content.swat2_preset import (
     _LEGACY_SWAT2_TAGS,
     build_swat2_campaign,
 )
-from backend.content.catalog_en import DEFAULT_PROJECTS_MAP_EN, EXPLORE_PRESET_APPS_EN
+import backend.content.catalog_en as _catalog_en
+
+if (
+    not hasattr(_catalog_en, "ADVANCED_TRPG_SCENARIOS_EN")
+    or len(getattr(_catalog_en, "EXPLORE_PRESET_APPS_EN", [])) != 1
+):
+    _catalog_en = importlib.reload(_catalog_en)
+
+ADVANCED_TRPG_SCENARIOS_EN = _catalog_en.ADVANCED_TRPG_SCENARIOS_EN
+DEFAULT_PROJECTS_MAP_EN = _catalog_en.DEFAULT_PROJECTS_MAP_EN
+EXPLORE_PRESET_APPS_EN = _catalog_en.EXPLORE_PRESET_APPS_EN
+from backend.trpg.setup_deck import (
+    build_fast_trpg_setup_deck,
+    build_fast_trpg_setup_deck_en,
+    build_swat2_setup_deck,
+    build_swat2_setup_deck_en,
+)
 
 
 def normalize_lang(lang: Any) -> str:
@@ -85,6 +102,8 @@ def _build_default_projects() -> Dict[str, Dict[str, Any]]:
             "ruleset": "d20",
             "system_prompt": DEFAULT_FAST_TRPG_SYSTEM_PROMPT,
             "opening_greetings": fast_og,
+            "guided_meta": {"skip_auto_opening": True, "setup_deck": "fast_trpg"},
+            "setup_deck": build_fast_trpg_setup_deck(),
             "max_context_turns": 16,
             "created_at": now,
         }
@@ -95,7 +114,7 @@ def _build_default_projects() -> Dict[str, Dict[str, Any]]:
             "id": "proj_default",
             "name": "高级跑团",
             "category": "跑团",
-            "description": "完整数值状态机 + 确定性检定 + 世界书联动。",
+            "description": "完整数值状态机 + 世界书 + 骰子检定，内置 5 套完整跑团剧本与自由沙盒。",
             "simple_mode": False,
             "cot_enabled": True,
             "status_panel_enabled": True,
@@ -110,6 +129,7 @@ def _build_default_projects() -> Dict[str, Dict[str, Any]]:
             "prefix": "【玩家行动】",
             "suffix": "【提醒：推进完整事件节点，更新状态变更，文末仅输出一次 1.~4. 选项】",
             "opening_greetings": copy.deepcopy(fast_og),
+            "guided_meta": {"skip_auto_opening": True},
             "initial_state": {
                 "resources": [
                     {"key": "hp", "label": "生命", "current": 100, "max": 100},
@@ -149,11 +169,12 @@ def _build_default_projects() -> Dict[str, Dict[str, Any]]:
     }
 
 
-def _build_flagship_campaigns() -> List[Dict[str, Any]]:
+def _build_advanced_trpg_scenarios() -> List[Dict[str, Any]]:
     state_patch_hint = (
         "\n\n【状态同步格式】在剧情正文与 `<memory>` 之间输出精准的 `<state_patch>` JSON 增量（仅写本回合变化的字段）：\n"
         "<state_patch>{\"resources_delta\": {\"hp\": -10}, \"clock_delta\": {\"警戒时钟\": 1}, \"inv_add\": [], \"inv_remove\": [], \"npc_upsert\": [], \"scene_set\": {\"location\": \"...\"}}</state_patch>\n"
-        "最后在文末输出：\n你打算怎么做？\n1. ...\n2. ... 【🎲属性检定】\n3. ...\n4. ..."
+        "最后在文末输出：\n你打算怎么做？\n1. ...\n2. ...\n3. ...\n4. ...\n"
+        "（不要每回合都挂检定：仅当存在生死搏杀、高危潜行、撬锁拆弹、关键博弈等足以改变局势的重大决策时，才在对应高风险选项末尾标注 `【🎲属性检定】`，普通回合所有选项均不带骰标。）"
     )
 
     # 1. 《灰雾钟楼：圣女与审讯官》
@@ -528,16 +549,23 @@ def _build_flagship_campaigns() -> List[Dict[str, Any]]:
         ],
     })
 
-    return [build_swat2_campaign(), c1, c2, c3, c4, c5]
+    return [c1, c2, c3, c4, c5]
 
 
 DEFAULT_PROJECTS_MAP = _build_default_projects()
-EXPLORE_PRESET_APPS: List[Dict[str, Any]] = _build_flagship_campaigns()
+ADVANCED_TRPG_SCENARIOS: List[Dict[str, Any]] = _build_advanced_trpg_scenarios()
+ADVANCED_TRPG_SCENARIO_IDS = {s["id"] for s in ADVANCED_TRPG_SCENARIOS}
+EXPLORE_PRESET_APPS: List[Dict[str, Any]] = [build_swat2_campaign()]
 
 BUILTIN_PROJECT_IDS = set(DEFAULT_PROJECTS_MAP.keys()) | {a["id"] for a in EXPLORE_PRESET_APPS}
 BUILTIN_CARD_IDS = {
     bc["id"]
-    for apps in (EXPLORE_PRESET_APPS, EXPLORE_PRESET_APPS_EN)
+    for apps in (
+        EXPLORE_PRESET_APPS,
+        EXPLORE_PRESET_APPS_EN,
+        ADVANCED_TRPG_SCENARIOS,
+        ADVANCED_TRPG_SCENARIOS_EN,
+    )
     for app in apps
     for bc in (app.get("bundled_cards") or [])
     if isinstance(bc, dict) and bc.get("id")
@@ -553,6 +581,125 @@ def get_default_projects_map(lang: str = "zh-CN") -> Dict[str, Dict[str, Any]]:
 
 def get_explore_preset_apps(lang: str = "zh-CN") -> List[Dict[str, Any]]:
     return EXPLORE_PRESET_APPS_EN if normalize_lang(lang) == "en-US" else EXPLORE_PRESET_APPS
+
+
+def get_advanced_trpg_scenarios(lang: str = "zh-CN") -> List[Dict[str, Any]]:
+    return ADVANCED_TRPG_SCENARIOS_EN if normalize_lang(lang) == "en-US" else ADVANCED_TRPG_SCENARIOS
+
+
+def get_advanced_trpg_scenario(scenario_id: str, lang: str = "zh-CN") -> Dict[str, Any] | None:
+    sid = str(scenario_id or "").strip()
+    if not sid:
+        return None
+    for sc in get_advanced_trpg_scenarios(lang):
+        if sc.get("id") == sid:
+            return copy.deepcopy(sc)
+    return None
+
+
+def get_advanced_trpg_scenario_summaries(lang: str = "zh-CN") -> List[Dict[str, Any]]:
+    summaries: List[Dict[str, Any]] = []
+    for sc in get_advanced_trpg_scenarios(lang):
+        summaries.append(
+            {
+                "id": sc["id"],
+                "name": sc.get("name") or sc["id"],
+                "category": sc.get("category") or "",
+                "ruleset": sc.get("ruleset") or "d20",
+                "description": sc.get("description") or "",
+                "detailed_description": sc.get("detailed_description") or "",
+                "tags": list(sc.get("tags") or []),
+                "opening_greetings": [
+                    {
+                        "id": str(og.get("id") or ""),
+                        "title": str(og.get("title") or ""),
+                        "content": str(og.get("content") or ""),
+                    }
+                    for og in (sc.get("opening_greetings") or [])
+                    if isinstance(og, dict)
+                ],
+                "world_book_count": len(sc.get("world_book") or []),
+                "bundled_cards_count": len(sc.get("bundled_cards") or []),
+                "group_enabled": bool((sc.get("group_defaults") or {}).get("enabled")),
+            }
+        )
+    return summaries
+
+
+def resolve_effective_project_for_chat(
+    proj_data: Dict[str, Any],
+    chat_data: Optional[Dict[str, Any]],
+    lang: str = "zh-CN",
+) -> Dict[str, Any]:
+    """Merge the bound built-in Advanced TRPG scenario verbatim into runtime project config."""
+    if not isinstance(proj_data, dict):
+        proj_data = {}
+    scenario_id = str(((chat_data or {}).get("variables") or {}).get("_scenario_id") or "").strip()
+    if not scenario_id:
+        return proj_data
+    sc = get_advanced_trpg_scenario(scenario_id, lang)
+    if not sc:
+        return proj_data
+    merged = dict(proj_data)
+    for k in (
+        "system_prompt",
+        "world_book",
+        "initial_state",
+        "ruleset",
+        "opening_greetings",
+        "bundled_cards",
+        "group_defaults",
+        "cot_enabled",
+        "status_panel_enabled",
+        "prefix",
+        "suffix",
+        "ui_modules",
+        "simple_mode",
+        "rule_engine",
+        "setup_deck",
+    ):
+        if k in sc:
+            merged[k] = copy.deepcopy(sc[k])
+    merged["_scenario_id"] = scenario_id
+    merged["_scenario_name"] = sc.get("name") or scenario_id
+    return merged
+
+
+def install_scenario_bundled_cards_and_group(db: Any, scenario: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure scenario bundled character cards exist in DB and build matching group_config."""
+    existing_cards = db.list_cards()
+    existing_card_ids = {c.get("id") for c in existing_cards}
+    existing_card_names = {c.get("name") for c in existing_cards}
+    installed_card_ids: List[str] = []
+    for bc in scenario.get("bundled_cards") or []:
+        if isinstance(bc, dict) and bc.get("name"):
+            bc_id = bc.get("id")
+            if (bc_id and bc_id not in existing_card_ids) and bc["name"] not in existing_card_names:
+                bc_copy = dict(bc)
+                bc_copy.setdefault("user_customized", False)
+                saved_c = db.save_card(bc_copy)
+                installed_card_ids.append(saved_c["id"])
+                existing_card_ids.add(saved_c["id"])
+                existing_card_names.add(saved_c["name"])
+            else:
+                match_c = next(
+                    (c for c in existing_cards if (bc_id and c.get("id") == bc_id) or c.get("name") == bc["name"]),
+                    None,
+                )
+                if match_c:
+                    installed_card_ids.append(match_c["id"])
+
+    gd = scenario.get("group_defaults") or {}
+    if gd.get("enabled") and installed_card_ids:
+        return {
+            "enabled": True,
+            "mode": gd.get("mode", "round_robin"),
+            "members": [
+                {"card_id": cid, "enabled": True, "talkativeness": 0.7}
+                for cid in installed_card_ids
+            ],
+        }
+    return {"enabled": False, "members": [], "mode": "round_robin"}
 
 
 def get_explore_categories(lang: str = "zh-CN") -> List[str]:
@@ -594,7 +741,7 @@ def sync_builtin_projects_language(db: Any, lang: str) -> int:
 
     # Sync unmodified bundled character cards
     target_cards: Dict[str, Dict[str, Any]] = {}
-    for app in get_explore_preset_apps(norm_lang):
+    for app in get_explore_preset_apps(norm_lang) + get_advanced_trpg_scenarios(norm_lang):
         for bc in app.get("bundled_cards") or []:
             if isinstance(bc, dict) and bc.get("id"):
                 target_cards[bc["id"]] = bc
@@ -647,3 +794,86 @@ def ensure_default_projects_in_db(db: Any) -> None:
             if not raw_sd.get("sections"):
                 db.save_project(existing_swat2)
         db.set_meta("seeded_camp_swat_defeat_2_setup_deck_v1", "1")
+    if db.get_meta("seeded_proj_fast_trpg_setup_deck_v1") != "1":
+        existing_fast = db.get_project("proj_fast_trpg")
+        if existing_fast and not existing_fast.get("user_customized"):
+            raw_sd = existing_fast.get("setup_deck") or {}
+            if not raw_sd.get("enabled") and not raw_sd.get("sections"):
+                existing_fast["setup_deck"] = (
+                    build_fast_trpg_setup_deck_en() if lang == "en-US" else build_fast_trpg_setup_deck()
+                )
+                gm = dict(existing_fast.get("guided_meta") or {})
+                gm["skip_auto_opening"] = True
+                gm["setup_deck"] = "fast_trpg"
+                existing_fast["guided_meta"] = gm
+                if not str(existing_fast.get("description") or "").strip():
+                    existing_fast["description"] = (
+                        "Low-latency lightweight TRPG: narrative prose + collapsed memory + quick choices."
+                        if lang == "en-US"
+                        else "低延迟轻量跑团：正文 + 折叠记忆 + 底部选项，低配秒回。"
+                    )
+                existing_fast["user_customized"] = False
+                db.save_project(existing_fast)
+        existing_def = db.get_project("proj_default")
+        if existing_def and not existing_def.get("user_customized"):
+            gm_def = dict(existing_def.get("guided_meta") or {})
+            if not gm_def.get("skip_auto_opening"):
+                gm_def["skip_auto_opening"] = True
+                existing_def["guided_meta"] = gm_def
+                existing_def["user_customized"] = False
+                db.save_project(existing_def)
+        db.set_meta("seeded_proj_fast_trpg_setup_deck_v1", "1")
+    if db.get_meta("seeded_integrate_five_campaigns_v1") != "1":
+        def_tpl = get_builtin_project("proj_default", lang)
+        existing_def = db.get_project("proj_default")
+        if existing_def and not existing_def.get("user_customized") and def_tpl:
+            existing_def["description"] = def_tpl["description"]
+            existing_def["user_customized"] = False
+            db.save_project(existing_def)
+        for sid in ADVANCED_TRPG_SCENARIO_IDS:
+            old_proj = db.get_project(sid)
+            if not old_proj or old_proj.get("user_customized"):
+                continue
+            for c in db.list_chats(project_id=sid):
+                full = db.get_chat_full(c["id"])
+                msgs = (full or {}).get("messages") or []
+                has_user_msg = any(m.get("role") == "user" for m in msgs)
+                if has_user_msg:
+                    new_vars = dict((full or {}).get("variables") or {})
+                    new_vars["_scenario_id"] = sid
+                    new_vars["_scenario_name"] = old_proj.get("name") or sid
+                    db.update_chat_meta(
+                        c["id"],
+                        {"project_id": "proj_default", "variables": new_vars},
+                    )
+                else:
+                    db.delete_chat(c["id"])
+            db.delete_project(sid)
+            cur_settings = db.get_settings() or {}
+            if cur_settings.get("active_project_id") == sid:
+                cur_settings["active_project_id"] = "proj_default"
+                db.save_settings(cur_settings)
+        db.set_meta("seeded_integrate_five_campaigns_v1", "1")
+    if db.get_meta("seeded_camp_swat_defeat_2_classic_default_v1") != "1":
+        existing_swat2 = db.get_project(SWAT2_PROJECT_ID)
+        if existing_swat2 and not existing_swat2.get("user_customized"):
+            existing_swat2["setup_deck"] = (
+                build_swat2_setup_deck_en() if lang == "en-US" else build_swat2_setup_deck()
+            )
+            existing_swat2["user_customized"] = False
+            db.save_project(existing_swat2)
+        db.set_meta("seeded_camp_swat_defeat_2_classic_default_v1", "1")
+    if db.get_meta("seeded_major_decision_dice_v1") != "1":
+        for pid in (SWAT2_PROJECT_ID, "proj_fast_trpg", "proj_default"):
+            existing_p = db.get_project(pid)
+            tpl_p = get_builtin_project(pid, lang)
+            if existing_p and not existing_p.get("user_customized") and tpl_p:
+                if "rule_engine" in tpl_p:
+                    existing_p["rule_engine"] = tpl_p["rule_engine"]
+                if "system_prompt" in tpl_p:
+                    existing_p["system_prompt"] = tpl_p["system_prompt"]
+                if pid == "proj_default" and "ui_modules" in tpl_p:
+                    existing_p["ui_modules"] = tpl_p["ui_modules"]
+                existing_p["user_customized"] = False
+                db.save_project(existing_p)
+        db.set_meta("seeded_major_decision_dice_v1", "1")

@@ -12,9 +12,15 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, 
 
 from backend.config import WORLDBOOK_TEMPLATE_JSON, normalize_project_schema, normalize_worldbook_item
 from backend.content.catalog import (
+    ADVANCED_TRPG_SCENARIO_IDS,
     EXPLORE_PRESET_APPS,
+    ensure_default_projects_in_db,
+    get_advanced_trpg_scenario,
+    get_advanced_trpg_scenarios,
+    get_builtin_project,
     get_explore_categories,
     get_explore_preset_apps,
+    install_scenario_bundled_cards_and_group,
     normalize_lang,
     sync_builtin_projects_language,
 )
@@ -38,6 +44,13 @@ router = APIRouter()
 @router.get("/api/projects")
 def get_projects(username: str = Depends(get_current_user)):
     db = get_user_db(username)
+    if (
+        db.get_meta("seeded_proj_fast_trpg_setup_deck_v1") != "1"
+        or db.get_meta("seeded_integrate_five_campaigns_v1") != "1"
+        or db.get_meta("seeded_camp_swat_defeat_2_classic_default_v1") != "1"
+        or db.get_meta("seeded_major_decision_dice_v1") != "1"
+    ):
+        ensure_default_projects_in_db(db)
     lang = normalize_lang((db.get_settings() or {}).get("language"))
     if db.get_meta("builtin_lang") != lang:
         sync_builtin_projects_language(db, lang)
@@ -114,7 +127,11 @@ def fork_project(payload: Dict[str, Any], username: str = Depends(get_current_us
     src_id = sanitize_id(payload.get("project_id") or payload.get("id"))
     src = db.get_project(src_id)
     if not src:
-        src = next((a for a in EXPLORE_PRESET_APPS if a["id"] == src_id), None)
+        lang = normalize_lang((db.get_settings() or {}).get("language"))
+        src = next(
+            (a for a in (list(get_explore_preset_apps(lang)) + list(get_advanced_trpg_scenarios(lang))) if a["id"] == src_id),
+            None,
+        )
     if not src:
         raise HTTPException(status_code=404, detail="源剧本不存在")
     forked = dict(src)
@@ -128,6 +145,13 @@ def fork_project(payload: Dict[str, Any], username: str = Depends(get_current_us
 def list_explore_apps(request: Request, category: Optional[str] = None, q: Optional[str] = None, lang: Optional[str] = None):
     username = get_current_user(request)
     db = get_user_db(username)
+    if (
+        db.get_meta("seeded_proj_fast_trpg_setup_deck_v1") != "1"
+        or db.get_meta("seeded_integrate_five_campaigns_v1") != "1"
+        or db.get_meta("seeded_camp_swat_defeat_2_classic_default_v1") != "1"
+        or db.get_meta("seeded_major_decision_dice_v1") != "1"
+    ):
+        ensure_default_projects_in_db(db)
     eff_lang = normalize_lang(lang or (db.get_settings() or {}).get("language"))
     if db.get_meta("builtin_lang") != eff_lang:
         sync_builtin_projects_language(db, eff_lang)
@@ -171,6 +195,47 @@ def install_explore_app(payload: Dict[str, Any], username: str = Depends(get_cur
     db = get_user_db(username)
     s = db.get_settings()
     eff_lang = normalize_lang(payload.get("language") or s.get("language"))
+
+    if app_id in ADVANCED_TRPG_SCENARIO_IDS:
+        scenario = get_advanced_trpg_scenario(app_id, eff_lang)
+        if not scenario:
+            raise HTTPException(status_code=404, detail="剧本模板不存在")
+        proj_def = db.get_project("proj_default")
+        if not proj_def:
+            tpl_def = get_builtin_project("proj_default", eff_lang)
+            proj_def = db.save_project(tpl_def) if tpl_def else db.save_project({"id": "proj_default", "name": "高级跑团"})
+        group_cfg = install_scenario_bundled_cards_and_group(db, scenario)
+        init_state = empty_game_state(scenario.get("initial_state"))
+        init_msgs = []
+        ogs = scenario.get("opening_greetings") or []
+        if ogs and payload.get("with_opening", True):
+            rendered = interpolate_variables(ogs[0]["content"], scenario.get("prompt_variables", []), {})
+            init_msgs.append(
+                {
+                    "id": "msg_open_" + uuid.uuid4().hex[:6],
+                    "role": "assistant",
+                    "content": rendered,
+                    "prompt_content": rendered,
+                    "state_snapshot": init_state,
+                    "is_opening": True,
+                    "timestamp": time.time(),
+                }
+            )
+        chat_id = uuid.uuid4().hex[:8]
+        db.create_chat(
+            chat_id=chat_id,
+            project_id="proj_default",
+            title=scenario["name"],
+            model=s.get("model", ""),
+            variables={"_scenario_id": app_id, "_scenario_name": scenario["name"]},
+            initial_state=init_state,
+            group_config=group_cfg,
+            init_messages=init_msgs,
+        )
+        s["active_project_id"] = "proj_default"
+        db.save_settings(s)
+        return {"status": "ok", "project": proj_def, "chat_id": chat_id, "scenario_id": app_id}
+
     template = next((a for a in get_explore_preset_apps(eff_lang) if a["id"] == app_id), None)
     if not template:
         raise HTTPException(status_code=404, detail="剧本模板不存在")

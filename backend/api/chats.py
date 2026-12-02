@@ -16,6 +16,12 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from backend.config import is_free_chat_project, is_simple_trpg_project, safe_float, safe_int
+from backend.content.catalog import (
+    get_advanced_trpg_scenario,
+    install_scenario_bundled_cards_and_group,
+    normalize_lang,
+    resolve_effective_project_for_chat,
+)
 from backend.core.auth import get_current_user
 from backend.core import context_guard
 from backend.core.history_optimizer import (
@@ -45,6 +51,7 @@ from backend.trpg.state_engine import apply_ai_output_to_state, empty_game_state
 from backend.trpg.stream_parser import (
     build_prompt_frozen_content,
     detect_and_trim_stream_loop,
+    detect_missing_panel_truncation,
     extract_action_choices,
     extract_thinking_block,
     strip_distilled_artifact_tags,
@@ -216,50 +223,89 @@ def create_chat(payload: Dict[str, Any], username: str = Depends(get_current_use
     }
     raw_in = payload.get("inputs") or payload.get("variables") or {}
     user_inputs = {**default_inputs, **(raw_in if isinstance(raw_in, dict) else {})}
-    rule_engine = resolve_project_rule_engine(proj_data)
-    init_state = empty_game_state(proj_data.get("initial_state"))
+    eff_lang = normalize_lang(settings.get("language"))
+    is_en = eff_lang == "en-US"
+    scenario_id = sanitize_id(payload.get("scenario_id") or "")
+    scenario = get_advanced_trpg_scenario(scenario_id, eff_lang) if scenario_id else None
+    opening_id = str(payload.get("opening_id") or "").strip()
+
+    if scenario:
+        user_inputs["_scenario_id"] = scenario_id
+        user_inputs["_scenario_name"] = scenario["name"]
+    eff_proj = resolve_effective_project_for_chat(proj_data, {"variables": user_inputs}, lang=eff_lang)
+
+    rule_engine = resolve_project_rule_engine(eff_proj)
+    init_state = empty_game_state(eff_proj.get("initial_state"))
     init_state, _ = apply_rule_engine_stats_to_state(init_state, rule_engine, is_init=True)
 
     init_messages: List[Dict[str, Any]] = []
-    has_setup_deck = bool((proj_data.get("setup_deck") or {}).get("enabled"))
-    opening = str(payload.get("opening_content") or proj_data.get("opening_statement") or "").strip()
-    if not opening and payload.get("include_opening") and not has_setup_deck:
-        ogs = proj_data.get("opening_greetings") or []
-        if ogs and isinstance(ogs[0], dict):
-            opening = str(ogs[0].get("content") or "").strip()
-    if opening and (payload.get("opening_content") or (payload.get("include_opening") and not has_setup_deck)):
-        rendered = interpolate_variables(opening, proj_data.get("prompt_variables"), user_inputs)
-        init_messages.append(
-            {
-                "id": "msg_open_" + uuid.uuid4().hex[:6],
-                "role": "assistant",
-                "content": rendered,
-                "prompt_content": rendered,
-                "state_snapshot": init_state,
-                "is_opening": True,
-                "suggested_questions": proj_data.get("suggested_questions") or [],
-                "timestamp": time.time(),
-            }
-        )
+    if scenario:
+        ogs = scenario.get("opening_greetings") or []
+        chosen_og = next((g for g in ogs if isinstance(g, dict) and str(g.get("id") or "") == opening_id), None)
+        if chosen_og is None and ogs and isinstance(ogs[0], dict):
+            chosen_og = ogs[0]
+        opening = str((chosen_og or {}).get("content") or "").strip()
+        if opening:
+            rendered = interpolate_variables(opening, scenario.get("prompt_variables"), user_inputs)
+            init_messages.append(
+                {
+                    "id": "msg_open_" + uuid.uuid4().hex[:6],
+                    "role": "assistant",
+                    "content": rendered,
+                    "prompt_content": rendered,
+                    "state_snapshot": init_state,
+                    "is_opening": True,
+                    "suggested_questions": scenario.get("suggested_questions") or [],
+                    "timestamp": time.time(),
+                }
+            )
+    else:
+        has_setup_deck = bool((eff_proj.get("setup_deck") or {}).get("enabled"))
+        skip_auto_opening = bool((eff_proj.get("guided_meta") or {}).get("skip_auto_opening")) or has_setup_deck
+        opening = str(
+            payload.get("opening_content")
+            or ("" if skip_auto_opening else (eff_proj.get("opening_statement") or ""))
+        ).strip()
+        if not opening and payload.get("include_opening") and not skip_auto_opening:
+            ogs = eff_proj.get("opening_greetings") or []
+            if ogs and isinstance(ogs[0], dict):
+                opening = str(ogs[0].get("content") or "").strip()
+        if opening and (payload.get("opening_content") or (payload.get("include_opening") and not skip_auto_opening)):
+            rendered = interpolate_variables(opening, eff_proj.get("prompt_variables"), user_inputs)
+            init_messages.append(
+                {
+                    "id": "msg_open_" + uuid.uuid4().hex[:6],
+                    "role": "assistant",
+                    "content": rendered,
+                    "prompt_content": rendered,
+                    "state_snapshot": init_state,
+                    "is_opening": True,
+                    "suggested_questions": eff_proj.get("suggested_questions") or [],
+                    "timestamp": time.time(),
+                }
+            )
 
-    group_cfg = {"enabled": False, "members": [], "mode": "round_robin"}
-    if (proj_data.get("group_defaults") or {}).get("enabled") and proj_data.get("bundled_cards"):
-        cards = db.list_cards()
-        by_id = {c["id"]: c["id"] for c in cards}
-        by_name = {c.get("name"): c["id"] for c in cards}
-        members = []
-        for bc in proj_data["bundled_cards"]:
-            cid = by_id.get(bc.get("id")) or by_name.get(bc.get("name"))
-            if cid:
-                members.append({"card_id": cid, "enabled": True, "talkativeness": 0.7})
-        if members:
-            group_cfg = {"enabled": True, "members": members, "mode": "round_robin"}
+    if scenario:
+        group_cfg = install_scenario_bundled_cards_and_group(db, scenario)
+    else:
+        group_cfg = {"enabled": False, "members": [], "mode": "round_robin"}
+        if (eff_proj.get("group_defaults") or {}).get("enabled") and eff_proj.get("bundled_cards"):
+            cards = db.list_cards()
+            by_id = {c["id"]: c["id"] for c in cards}
+            by_name = {c.get("name"): c["id"] for c in cards}
+            members = []
+            for bc in eff_proj["bundled_cards"]:
+                cid = by_id.get(bc.get("id")) or by_name.get(bc.get("name"))
+                if cid:
+                    members.append({"card_id": cid, "enabled": True, "talkativeness": 0.7})
+            if members:
+                group_cfg = {"enabled": True, "members": members, "mode": "round_robin"}
 
-    is_en = str(settings.get("language") or "").lower().startswith("en")
+    default_title = scenario["name"] if scenario else f"{'Chat' if is_en else '对话'} {time.strftime('%m-%d %H:%M')}"
     chat_obj = db.create_chat(
         chat_id=chat_id,
         project_id=proj_id,
-        title=str(payload.get("title") or f"{'Chat' if is_en else '对话'} {time.strftime('%m-%d %H:%M')}"),
+        title=str(payload.get("title") or default_title),
         model=chat_model,
         variables=user_inputs,
         initial_state=init_state,
@@ -267,6 +313,58 @@ def create_chat(payload: Dict[str, Any], username: str = Depends(get_current_use
         init_messages=init_messages,
     )
     return chat_obj
+
+
+@router.post("/api/chats/{chat_id}/apply_scenario")
+def apply_scenario_to_chat(chat_id: str, payload: Dict[str, Any], username: str = Depends(get_current_user)):
+    db = get_user_db(username)
+    cid = sanitize_id(chat_id)
+    chat = db.get_chat_full(cid)
+    if not chat:
+        raise HTTPException(status_code=404, detail="对话不存在")
+    if chat.get("messages"):
+        raise HTTPException(status_code=400, detail="当前对话已有消息，请新建对话后再切换剧本")
+    settings = db.get_settings() or {}
+    eff_lang = normalize_lang(payload.get("language") or settings.get("language"))
+    scenario_id = sanitize_id(payload.get("scenario_id") or "")
+    scenario = get_advanced_trpg_scenario(scenario_id, eff_lang)
+    if not scenario:
+        raise HTTPException(status_code=404, detail="剧本不存在")
+
+    group_cfg = install_scenario_bundled_cards_and_group(db, scenario)
+    init_state = empty_game_state(scenario.get("initial_state"))
+    new_vars = dict(chat.get("variables") or {})
+    new_vars["_scenario_id"] = scenario_id
+    new_vars["_scenario_name"] = scenario["name"]
+    db.update_chat_meta(
+        cid,
+        {
+            "title": str(payload.get("title") or scenario["name"]),
+            "variables": new_vars,
+            "group_config": group_cfg,
+        },
+    )
+
+    opening_id = str(payload.get("opening_id") or "").strip()
+    ogs = scenario.get("opening_greetings") or []
+    chosen_og = next((g for g in ogs if isinstance(g, dict) and str(g.get("id") or "") == opening_id), None)
+    if chosen_og is None and ogs and isinstance(ogs[0], dict):
+        chosen_og = ogs[0]
+    opening = str((chosen_og or {}).get("content") or "").strip()
+    if opening:
+        rendered = interpolate_variables(opening, scenario.get("prompt_variables"), new_vars)
+        db.append_node(
+            chat_id=cid,
+            parent_id="",
+            role="assistant",
+            content=rendered,
+            prompt_content=rendered,
+            state_snapshot=init_state,
+            is_opening=True,
+            suggested_questions=scenario.get("suggested_questions") or [],
+            node_id="msg_open_" + uuid.uuid4().hex[:6],
+        )
+    return {"status": "ok", "chat": db.get_chat_full(cid), "scenario_id": scenario_id}
 
 
 @router.get("/api/chats/{chat_id}")
@@ -277,7 +375,11 @@ def get_chat(chat_id: str, username: str = Depends(get_current_user)):
     if not chat:
         raise HTTPException(status_code=404, detail="对话不存在")
     settings = db.get_settings()
-    proj = db.get_project(chat["project_id"]) or {}
+    proj = resolve_effective_project_for_chat(
+        db.get_project(chat["project_id"]) or {},
+        chat,
+        lang=normalize_lang(settings.get("language")),
+    )
     msgs = chat.get("messages") or []
     summary_txt = str(chat.get("summary") or "").strip()
     has_compacted = bool(summary_txt or (chat.get("chapters") or []))
@@ -343,7 +445,20 @@ def update_chat(chat_id: str, payload: Dict[str, Any], username: str = Depends(g
     db = get_user_db(username)
     cid = sanitize_id(chat_id)
     if payload.get("clear_history"):
+        existing_chat = db.get_chat_full(cid)
         db.clear_chat_messages(cid)
+        if existing_chat:
+            cvars = dict(existing_chat.get("variables") or {})
+            if "_scenario_id" in cvars or "_scenario_name" in cvars:
+                cvars.pop("_scenario_id", None)
+                cvars.pop("_scenario_name", None)
+                db.update_chat_meta(
+                    cid,
+                    {
+                        "variables": cvars,
+                        "group_config": {"enabled": False, "members": [], "mode": "round_robin"},
+                    },
+                )
         return db.get_chat_full(cid)
     clean_payload = dict(payload)
     if "chat_params" in clean_payload:
@@ -493,7 +608,11 @@ async def run_chat_summarization(
         }
 
     settings = db.get_settings()
-    proj = db.get_project(chat["project_id"]) or {}
+    proj = resolve_effective_project_for_chat(
+        db.get_project(chat["project_id"]) or {},
+        chat,
+        lang=normalize_lang(settings.get("language")),
+    )
     c_params = chat.get("chat_params") if isinstance(chat.get("chat_params"), dict) else {}
     keep_recent = max(2, min(safe_int(settings.get("keep_recent_messages"), 6), 10))
     if not proj.get("use_global_params", True):
@@ -660,7 +779,11 @@ async def stream_trpg_generation(
     if not chat:
         raise HTTPException(status_code=404, detail="对话不存在")
     settings = db.get_settings()
-    proj = db.get_project(chat["project_id"]) or {}
+    proj = resolve_effective_project_for_chat(
+        db.get_project(chat["project_id"]) or {},
+        chat,
+        lang=normalize_lang(settings.get("language")),
+    )
     eff_model = str(model_id or chat.get("model") or settings.get("model") or "").strip()
     if not eff_model:
         raise HTTPException(status_code=400, detail="请先选择或配置 AI 模型")
@@ -910,6 +1033,7 @@ async def stream_trpg_generation(
             is_en_ui = str((settings or {}).get("language") or "zh-CN").lower().startswith("en")
             cur_think_enabled = think_enabled
             retried_without_think = False
+            body_loop_hit = False
 
             for _attempt in range(3):
                 try:
@@ -923,6 +1047,7 @@ async def stream_trpg_generation(
                     last_token_at = time.monotonic()
                     think_overflow_notified = False
                     think_loop_hit = False
+                    body_loop_hit = False
                     stalled_in_think = False
                     think_loop_check_next = 400
 
@@ -1006,6 +1131,7 @@ async def stream_trpg_generation(
                                 if len(cur_full) % 200 < len(delta.text):
                                     trimmed, looped = detect_and_trim_stream_loop(cur_full)
                                     if looped:
+                                        body_loop_hit = True
                                         collected = [trimmed]
                                         ACTIVE_PARTIAL_TEXT[chat_id] = trimmed
                                         await event_queue.put({"replace": trimmed})
@@ -1084,6 +1210,128 @@ async def stream_trpg_generation(
                 ACTIVE_LAST_ERROR[chat_id] = {"error": err_think_only}
                 await event_queue.put({"error": err_think_only})
                 return
+
+            if not body_loop_hit and mode in ("send", "regenerate", "swipe", "group_turn"):
+                prev_assts = [
+                    str(m.get("content") or "")
+                    for m in (chat_for_prompt.get("messages") or [])
+                    if m.get("role") == "assistant"
+                ][-4:]
+                trunc_kind = detect_missing_panel_truncation(
+                    visible_final,
+                    prev_assistant_texts=prev_assts,
+                    user_text=eff_user_text,
+                    is_free_chat=is_free_chat_project(proj),
+                )
+                if trunc_kind:
+                    cont_status = (
+                        "Detected truncated panel/choices, auto-completing..."
+                        if is_en_ui
+                        else "检测到状态面板或行动选项截断，正在自动补全..."
+                    )
+                    ACTIVE_STATUS_TEXT[chat_id] = cont_status
+                    await event_queue.put({"status": cont_status})
+
+                    if trunc_kind == "missing_panel":
+                        cont_prompt = (
+                            "Continue immediately after your narrative above and output ALL missing structured status panels "
+                            "(including all <details> sections such as Protagonist Info, NPC Info, System Panel, Memory) and Recommended Actions. "
+                            "Do NOT repeat any narrative prose; start directly with the first <details> or status block."
+                            if is_en_ui
+                            else "请紧接上文直接补全本回合缺失的全部状态面板（包括所有 <details> 折叠区块：主角信息、NPC信息、系统面板、记忆区等）与行动推荐列表。严禁重复上文正文，直接从第一个 <details> 或状态面板开始输出。"
+                        )
+                    else:
+                        cont_prompt = (
+                            "Your output above was cut off mid-panel. Resume seamlessly from the exact cutoff point to finish the remaining panel fields, "
+                            "close all </details> tags, and output Recommended Actions. Do NOT repeat previously output text."
+                            if is_en_ui
+                            else "上文在状态面板中途被截断。请严格从截断处无缝续写剩余未完成的面板内容、闭合所有 </details> 标签，并补全行动推荐列表。严禁重复已输出的内容。"
+                        )
+
+                    cont_msgs = list(cur_msgs) + [
+                        {"role": "assistant", "content": visible_final},
+                        {"role": "user", "content": cont_prompt},
+                    ]
+                    cont_params = dict(req_params)
+                    cont_est_prompt = safe_int(prompt_log_snap.get("estimated_context_tokens"), 0) + estimate_tokens(visible_final) + 120
+                    cont_params["max_tokens"] = context_guard.clamp_output_max_tokens(
+                        min(safe_int(req_params.get("max_tokens"), 4096), 4096),
+                        cont_est_prompt,
+                        safe_int(live_ctx_win.get("effective_max_tokens"), 0),
+                        is_local=bool(ep["is_local"]),
+                    )
+
+                    cont_added = False
+                    try:
+                        cont_aiter = stream_via_endpoint(
+                            endpoint=ep,
+                            messages=cont_msgs,
+                            params=cont_params,
+                            proxy_url=proxy,
+                            think_enabled=False,
+                            thinking_budget=0,
+                            chat_id=chat_id,
+                        ).__aiter__()
+                        cont_has_tok = False
+                        cont_last_at = time.monotonic()
+                        try:
+                            while True:
+                                wait_lim = (
+                                    STREAM_FIRST_TOKEN_TIMEOUT
+                                    if not cont_has_tok
+                                    else (STREAM_LOCAL_CHUNK_IDLE_TIMEOUT if ep.get("is_local") else STREAM_CHUNK_IDLE_TIMEOUT)
+                                )
+                                elapsed_c = time.monotonic() - cont_last_at
+                                if elapsed_c >= wait_lim:
+                                    break
+                                rem_c = max(0.05, wait_lim - elapsed_c)
+                                try:
+                                    delta_c = await asyncio.wait_for(cont_aiter.__anext__(), timeout=rem_c)
+                                except (StopAsyncIteration, asyncio.TimeoutError):
+                                    break
+                                if GEN_SEQ.get(chat_id) != my_seq:
+                                    return
+                                if delta_c.cache_read_tokens:
+                                    cache_hits = max(cache_hits, delta_c.cache_read_tokens)
+                                if delta_c.thinking or delta_c.text:
+                                    cont_has_tok = True
+                                    cont_last_at = time.monotonic()
+                                if delta_c.text:
+                                    if not cont_added:
+                                        cont_added = True
+                                        ACTIVE_STATUS_TEXT.pop(chat_id, None)
+                                        cur_joined = "".join(collected)
+                                        if cur_joined and not cur_joined.endswith("\n"):
+                                            sep = "\n\n" if trunc_kind == "missing_panel" else "\n"
+                                            collected.append(sep)
+                                            await event_queue.put({"chunk": sep})
+                                    collected.append(delta_c.text)
+                                    await event_queue.put({"chunk": delta_c.text})
+                                    cur_full_c = "".join(collected)
+                                    ACTIVE_PARTIAL_TEXT[chat_id] = cur_full_c
+                                    if len(cur_full_c) % 200 < len(delta_c.text):
+                                        trimmed_c, looped_c = detect_and_trim_stream_loop(cur_full_c)
+                                        if looped_c:
+                                            collected = [trimmed_c]
+                                            ACTIVE_PARTIAL_TEXT[chat_id] = trimmed_c
+                                            await event_queue.put({"replace": trimmed_c})
+                                            break
+                        finally:
+                            ACTIVE_STATUS_TEXT.pop(chat_id, None)
+                            aclose_c = getattr(cont_aiter, "aclose", None)
+                            if aclose_c is not None:
+                                try:
+                                    await aclose_c()
+                                except Exception:
+                                    pass
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as cont_exc:
+                        logger.warning("Panel auto-continuation failed for chat %s: %s", chat_id, cont_exc)
+
+                    if cont_added:
+                        raw_final = strip_distilled_artifact_tags("".join(collected)).strip()
+                        visible_final = strip_thinking_blocks(raw_final).strip()
 
             final_text, _ = apply_regex_scripts(raw_final, proj.get("regex_scripts"), target_scope=1, only_persistent=True)
             think_extracted, _ = extract_thinking_block(final_text)

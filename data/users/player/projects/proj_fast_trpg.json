@@ -16,7 +16,7 @@
   "initial_state": {},
   "bundled_cards": [],
   "group_defaults": {},
-  "system_prompt": "【世界观与背景设定】\n（留空则根据你的首句输入或角色卡自动推演。）\n\n【极速跑团导演规则】\n1. 第二人称（「你」）沉浸叙事，细致刻画光影、声响、动作与微表情；不抢说玩家台词。\n2. 主动推进与真实博弈：每回合实质推进至少一个完整事件节点；敌对势力拥有独立动机与果断执行力，失误或暴露即直接实施压制或升级危机。\n3. 关键检定：仅在生死搏杀、高危潜行、拆弹撬锁、识破谎言等转折点选项末尾标注 `【🎲XX检定】`；失败以代价继续推进。\n4. 输出结构：\n   - 正文：直接输出 700~1300 字剧情正文（无标题）；\n   - 记忆锚点（200 字以内）：\n     <memory>\n     [长期记忆]：不可逆重大事件、关键人物关系与秘密、重要随身物\n     [短期记忆]：当前时间地点、身体与衣着状态、在场人物与即时危机\n     </memory>\n   - 最底部输出唯一一次：\n     你打算怎么做？\n     1. ……\n     2. ……\n     3. ……\n     4. ……",
+  "system_prompt": "【世界观与背景设定】\n（留空则根据你的首句输入或角色卡自动推演。）\n\n【极速跑团导演规则】\n1. 第二人称（「你」）沉浸叙事，细致刻画光影、声响、动作与微表情；不抢说玩家台词。\n2. 主动推进与真实博弈：每回合实质推进至少一个完整事件节点；敌对势力拥有独立动机与果断执行力，失误或暴露即直接实施压制或升级危机。\n3. 仅重大决策检定（不要每回合都挂）：日常对话、移动、整备与常规观察严禁带骰标；仅在生死搏杀、高危潜行、拆弹撬锁、关键谎言博弈等重大决策选项末尾标注 `【🎲XX检定】`；失败以代价继续推进。\n4. 输出结构：\n   - 正文：直接输出 700~1300 字剧情正文（无标题）；\n   - 记忆锚点（200 字以内）：\n     <memory>\n     [长期记忆]：不可逆重大事件、关键人物关系与秘密、重要随身物\n     [短期记忆]：当前时间地点、身体与衣着状态、在场人物与即时危机\n     </memory>\n   - 最底部输出唯一一次：\n     你打算怎么做？\n     1. ……\n     2. ……\n     3. ……\n     4. ……",
   "system_protocol_prompt": "",
   "prefix": "",
   "suffix": "",
@@ -65,7 +65,480 @@
   "regex_scripts": [],
   "regex_replaces": [],
   "cg_book": [],
-  "guided_meta": {},
+  "guided_meta": {
+    "skip_auto_opening": true,
+    "setup_deck": "fast_trpg"
+  },
+  "rule_engine": {
+    "version": 1,
+    "enabled": false,
+    "stats_enabled": true,
+    "judgment_enabled": true,
+    "template_id": "custom",
+    "dice_expression": "1d100",
+    "rank_scores": {
+      "S+": 96,
+      "S": 90,
+      "S-": 86,
+      "A+": 84,
+      "A": 78,
+      "A-": 73,
+      "B+": 68,
+      "B": 62,
+      "B-": 56,
+      "C+": 50,
+      "C": 44,
+      "C-": 38,
+      "D+": 33,
+      "D": 28,
+      "D-": 23,
+      "E+": 20,
+      "E": 16,
+      "E-": 12
+    },
+    "stats": [],
+    "difficulties": [
+      {
+        "name": "普通",
+        "mod": 0.0,
+        "crit_s_delta": 0.0,
+        "crit_f_scale": 1.0,
+        "min_prob": 0.05,
+        "max_prob": 0.95
+      }
+    ],
+    "default_difficulty": "普通",
+    "character_defaults": [],
+    "action_domains": [],
+    "triggers": {
+      "require_history": true,
+      "setup_markers": [],
+      "meta_hints": [
+        "不要写",
+        "别写",
+        "换人称",
+        "修改设定",
+        "ooc"
+      ],
+      "skip_stages": [],
+      "passive_setup_hints": [],
+      "active_override_hints": [],
+      "settlement_stages": [],
+      "settlement_admin_hints": [],
+      "restricted_stages": [],
+      "restricted_active_hints": [],
+      "high_risk_keywords": [],
+      "high_risk_delta": 8.0,
+      "high_risk_cap": 70.0,
+      "low_risk_keywords": [],
+      "low_risk_delta": -5.0,
+      "low_risk_floor": 35.0,
+      "stage_choice_fallbacks": []
+    },
+    "modifiers": [],
+    "scene_mod_min": -35.0,
+    "scene_mod_max": 30.0,
+    "formulas": {
+      "ability_score": "round(0.7 * primary_score + 0.3 * secondary_score, 1) if has_secondary else round(primary_score, 1)",
+      "advantage": "0.50 * (roll - dice_mid) + 0.70 * (ability_score - 50.0) + scene_mod + diff_mod - (action_risk - 50.0)",
+      "success_prob": "clamp(sigmoid(advantage / 15.0), diff_min_prob, diff_max_prob)",
+      "crit_success_prob": "min(success_prob * 0.60, success_prob * clamp(0.06 + 0.34 * max(0.0, (success_prob - 0.50) / 0.46) + diff_crit_s_delta + (0.10 if roll >= dice_max * 0.95 else 0.0), 0.03, 0.55))",
+      "crit_fail_prob": "min((1.0 - success_prob) * 0.60, (1.0 - success_prob) * clamp((0.06 + 0.34 * max(0.0, ((1.0 - success_prob) - 0.50) / 0.46)) * diff_crit_f_scale + (0.10 if roll <= max(1, dice_min + floor((dice_max - dice_min) * 0.05)) else 0.0), 0.02, 0.60))"
+    },
+    "directive": {
+      "hidden": true,
+      "silent_prose": true,
+      "header": "【后台剧情裁定（严格锁定，仅作导演指令）】",
+      "anti_meta_rule": "【沉浸铁律】本条仅为后台导演暗线指令，严禁在正文剧情、对白、心理描写、系统面板或行动推荐中出现“骰子、点数、检定、判定、成功率、系统裁定、大成功、大失败”等任何桌游或元叙事字眼，必须完全转化为合乎逻辑的动作细节、感官描写与战局变化来自然呈现上述结果。",
+      "tier_labels": {
+        "crit_success": "大成功",
+        "success": "成功",
+        "fail": "失败",
+        "crit_fail": "大失败"
+      },
+      "tier_descriptions": {
+        "crit_success": "压倒性成功（超常发挥，达成预期并创造额外战术优势或关键破绽）",
+        "success": "顺利成功（行动达成目标，但敌人仍保持警觉或留下合理后续代价）",
+        "fail": "受挫失败（行动落空、受阻或暴露，必须承担受伤、被逼退或陷入劣势的后果）",
+        "crit_fail": "严重溃败（致命失手，行动彻底崩盘并导致重大伤势、缴械或陷入绝境危机）"
+      }
+    }
+  },
+  "setup_deck": {
+    "version": 1,
+    "enabled": true,
+    "template_id": "fast_trpg_setup",
+    "header": {
+      "title": "极速跑团 · 快速开局",
+      "subtitle": "选定题材、主角定位与开场节奏，一键展开高张力第一幕；也可直接在底部输入框自由输入开局",
+      "cover_url": "",
+      "badge": "极速 D20",
+      "tags": [
+        "即选即玩",
+        "动态检定",
+        "自由沙盒"
+      ],
+      "accent_danger_when": {}
+    },
+    "sections": [
+      {
+        "id": "world",
+        "title": "1. 选择题材与开场剧本",
+        "subtitle": "点击即选，支持自定义任意世界观",
+        "layout": "cards_3",
+        "default_option_id": "ashbell",
+        "when": {},
+        "options": [
+          {
+            "id": "ashbell",
+            "title": "圣女与暗巷",
+            "subtitle": "雨夜蒸汽 · 追捕救援",
+            "badge": "暗黑奇幻",
+            "description": "雨夜蒸汽下城区，在钟楼暗巷撞见浑身湿透、正被教会黑衣审讯官追捕的银发见习圣女。",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "**【开场剧本：圣女与暗巷（暗黑奇幻）】**\n- **开场情境**：雨夜蒸汽下城区，我因旧伤放缓脚步，在钟楼暗巷拐角偶然撞见浑身湿透、正被教会黑衣审讯官封巷追捕的银发见习圣女。",
+            "custom_fields": []
+          },
+          {
+            "id": "fogport",
+            "title": "雾港断时钟",
+            "subtitle": "1926 孤岛 · 午夜异象",
+            "badge": "悬疑调查",
+            "description": "1926年被海雾封锁的孤岛渔村，推开钟表匠老宅铁门，屋里所有怀表全停在 00:07。",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "**【开场剧本：雾港断时钟（悬疑调查）】**\n- **开场情境**：1926年被海雾封锁的孤岛渔村，我提着煤油灯推开钟表匠老宅生锈的铁门，壁炉余烬尚温，屋内所有怀表与座钟却诡异地全部停在 00:07。",
+            "custom_fields": []
+          },
+          {
+            "id": "xianxia",
+            "title": "太虚剑阁卧底",
+            "subtitle": "魔宗暗桩 · 潜入博弈",
+            "badge": "古风仙侠",
+            "description": "潜入正道第一剑宗藏经阁盗取剑印，推门却撞见闭关百年的清冷师尊独自在月下擦剑。",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "**【开场剧本：太虚剑阁卧底（古风仙侠）】**\n- **开场情境**：我是魔教安插在正道第一剑宗「太虚剑阁」的亲传弟子，今夜奉命潜入禁地藏经阁盗取剑印，却在推门瞬间迎面撞见闭关百年的清冷师尊独自在月下擦剑。",
+            "custom_fields": []
+          },
+          {
+            "id": "cyberpunk",
+            "title": "霓虹义体猎人",
+            "subtitle": "2089 黑市 · 芯片危机",
+            "badge": "赛博朋克",
+            "description": "酸雨黑市废弃义体诊所，加密芯片雇主刚死在手术台上，门外响起企业浮空装甲车警报。",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "**【开场剧本：霓虹义体猎人（赛博朋克）】**\n- **开场情境**：2089年的霓虹底层黑市，我正准备交接一枚高价加密芯片，却发现雇主早已死在废弃义体诊所的手术台上，而诊所外突然响起企业浮空装甲车的包围警报。",
+            "custom_fields": []
+          },
+          {
+            "id": "urban_rules",
+            "title": "午夜末班列车",
+            "subtitle": "密闭车厢 · 诡异守则",
+            "badge": "规则怪谈",
+            "description": "误乘深夜时刻表上不存在的末班地铁，广播突然响起绝不能违反的三条乘客守则。",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "**【开场剧本：午夜末班列车（规则怪谈）】**\n- **开场情境**：加班至深夜的我误入一班时刻表上不存在的末班地铁，车门锁死驶入漆黑隧道，头顶广播用失真的女声播报起「三条绝不能违反的乘客守则」。",
+            "custom_fields": []
+          },
+          {
+            "id": "custom_world",
+            "title": "自由沙盒 / 自定世界",
+            "subtitle": "动漫同人 · 原创设定",
+            "badge": "自定义",
+            "description": "自定义世界观、动漫同人背景与想开局的切入点。",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "**【开场题材与世界观】**：{{world_setting}}\n- **开场情境**：{{opening_hook}}",
+            "custom_fields": [
+              {
+                "key": "world_setting",
+                "label": "世界观与题材",
+                "kind": "text",
+                "default_value": "高自由度原创奇幻/悬疑混合世界",
+                "placeholder": "例：战锤40K巢都 / 现代都市异能 / 剑与魔法边境领地...",
+                "options": []
+              },
+              {
+                "key": "opening_hook",
+                "label": "期望开场情境",
+                "kind": "textarea",
+                "default_value": "直接从一场突如其来的高张力危机事件切入第一幕",
+                "placeholder": "描述你想一开局就置身的地点、冲突或神秘事件...",
+                "options": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "protagonist",
+        "title": "2. 主角定位与开局特长",
+        "subtitle": "决定开场身份与应对危机的拿手手段",
+        "layout": "cards_4",
+        "default_option_id": "auto_fit",
+        "when": {},
+        "options": [
+          {
+            "id": "auto_fit",
+            "title": "贴合剧本默认身份",
+            "subtitle": "零门槛直接开演",
+            "badge": "",
+            "description": "按所选剧本自动匹配最合适的出身、装备与当下处境。",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "**【主角定位】**：贴合当前剧本的自适应主角身份，携带符合世界观的基础随身装备。",
+            "custom_fields": []
+          },
+          {
+            "id": "tactician",
+            "title": "冷静谋士 / 侦查系",
+            "subtitle": "高洞察 · 善推理破局",
+            "badge": "",
+            "description": "擅长微表情观察、潜行跟踪、情报拼图与临场话术交涉。",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "**【主角定位：冷静谋士 / 侦查系】**\n- **专长风格**：洞察敏锐、擅长线索推理、微表情识破、潜行匿踪与心理博弈交涉；正面肉搏并非强项。",
+            "custom_fields": []
+          },
+          {
+            "id": "vanguard",
+            "title": "硬派战力 / 行动派",
+            "subtitle": "高身手 · 正面突围",
+            "badge": "",
+            "description": "受过严酷实战训练，擅长近身搏杀、器械拆解与绝境强突。",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "**【主角定位：硬派战力 / 行动派】**\n- **专长风格**：反应迅捷、精通实战格斗与武器运用，擅长高风险突袭与正面对抗；面对精妙机关或话术陷阱时需谨慎应对。",
+            "custom_fields": []
+          },
+          {
+            "id": "custom_hero",
+            "title": "自定义主角",
+            "subtitle": "自定称呼 · 特长弱点",
+            "badge": "",
+            "description": "输入你的专属姓名/代号、性格特征或随身信物。",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "**【主角定位】**：{{hero_name}}（{{hero_traits}}）",
+            "custom_fields": [
+              {
+                "key": "hero_name",
+                "label": "主角姓名 / 代号",
+                "kind": "text",
+                "default_value": "贴合世界观自动生成",
+                "placeholder": "例：林彻 / 编号09 / 见习魔导士艾琳...",
+                "options": []
+              },
+              {
+                "key": "hero_traits",
+                "label": "身份特长与随身物",
+                "kind": "text",
+                "default_value": "反应机敏、随身带着一件来历不明的旧信物",
+                "placeholder": "例：前法医兼黑客，左眼植入旧型热成像义眼...",
+                "options": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "tone",
+        "title": "剧情氛围与节奏",
+        "subtitle": "",
+        "layout": "compact_grid",
+        "default_option_id": "suspense",
+        "when": {},
+        "options": [
+          {
+            "id": "suspense",
+            "title": "高张力危机",
+            "subtitle": "步步紧逼 · 强冲突",
+            "badge": "",
+            "description": "",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "高张力危机（局势紧凑、突发威胁不断）",
+            "custom_fields": []
+          },
+          {
+            "id": "immersive",
+            "title": "慢热沉浸探索",
+            "subtitle": "重细节 · 悬念伏笔",
+            "badge": "",
+            "description": "",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "慢热沉浸探索（注重环境细节、人物互动与暗线伏笔）",
+            "custom_fields": []
+          },
+          {
+            "id": "lighthearted",
+            "title": "轻快冒险反转",
+            "subtitle": "犀利吐糟 · 灵巧破局",
+            "badge": "",
+            "description": "",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "轻快冒险反转（节奏明快、角色鲜活、充满意外转折）",
+            "custom_fields": []
+          }
+        ]
+      },
+      {
+        "id": "difficulty",
+        "title": "危机难度与代价",
+        "subtitle": "",
+        "layout": "compact_grid",
+        "default_option_id": "standard",
+        "when": {},
+        "options": [
+          {
+            "id": "casual",
+            "title": "轻松体验",
+            "subtitle": "重故事 · 容错较高",
+            "badge": "",
+            "description": "",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "轻松体验（偏重剧情演绎与探索，检定宽容但仍有波折）",
+            "custom_fields": []
+          },
+          {
+            "id": "standard",
+            "title": "标准博弈",
+            "subtitle": "有来有回 · 真实代价",
+            "badge": "",
+            "description": "",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "标准博弈（逻辑严密、敌方具备主动行动力，失误会付出明确代价）",
+            "custom_fields": []
+          },
+          {
+            "id": "hardcore",
+            "title": "硬核严酷",
+            "subtitle": "无光环 · 高致命风险",
+            "badge": "",
+            "description": "",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "硬核严酷（毫无主角光环，资源紧缺、误判即面临重伤被擒或彻底败北）",
+            "custom_fields": []
+          }
+        ]
+      },
+      {
+        "id": "pov",
+        "title": "叙事视角",
+        "subtitle": "",
+        "layout": "compact_grid",
+        "default_option_id": "second",
+        "when": {},
+        "options": [
+          {
+            "id": "second",
+            "title": "第二人称「你」",
+            "subtitle": "经典跑团沉浸代入",
+            "badge": "",
+            "description": "",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "第二人称（「你」）沉浸视角，严格遵循主角感官范围，不剧透未知盲区",
+            "custom_fields": []
+          },
+          {
+            "id": "first",
+            "title": "第一人称「我」",
+            "subtitle": "贴身心理独白",
+            "badge": "",
+            "description": "",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "第一人称（「我」）贴身视角，突出心理反应与感官冲击，严禁上帝视角剧透",
+            "custom_fields": []
+          },
+          {
+            "id": "third",
+            "title": "第三人称电影镜头",
+            "subtitle": "主角名字 · 镜头感",
+            "badge": "",
+            "description": "",
+            "avatar": "",
+            "avatar_fallback": "",
+            "attrs": [],
+            "danger_accent": false,
+            "when": {},
+            "prompt_text": "第三人称贴身电影镜头视角（围绕主角行动与视野推演，保持战争迷雾）",
+            "custom_fields": []
+          }
+        ]
+      }
+    ],
+    "notes_enabled": true,
+    "notes_label": "补充期望剧情、出场 NPC 或特殊规则（可选）",
+    "notes_placeholder": "例：希望开场有可靠搭档同行 / 侧重潜行与心理博弈 / 希望节奏更紧凑...",
+    "notes_prompt_prefix": "**【补充开局要求】**\n",
+    "prompt_template": "{{world}}\n\n{{protagonist}}\n\n**【开局参数】**\n- **剧情节奏**：{{tone}}\n- **危机难度**：{{difficulty}}\n- **叙事视角**：{{pov}}{{notes_block}}\n\n请严格遵循以上设定，直接用极具画面感的第一幕拉开序幕，并在文末给出 4 个能真正改变局势的差异化行动选项。",
+    "start_button_label": "开始极速跑团"
+  },
   "memory_palace": [],
   "memory_type": "auto_summary",
   "max_context_turns": 16,
@@ -74,6 +547,9 @@
   "erotic_level": 0,
   "violence_level": 0,
   "auto_summarize": true,
+  "auto_summarize_ratio": 0.0,
+  "summarize_prompt": "",
+  "auto_optimize_history": "inherit",
   "use_global_params": true,
   "completion_params": {
     "temperature": 0.7,
@@ -113,6 +589,7 @@
     "rate": 1.0,
     "pitch": 1.0
   },
+  "user_customized": false,
   "created_at": 1795622074.4000294,
   "updated_at": 1795622074.4000294
 }

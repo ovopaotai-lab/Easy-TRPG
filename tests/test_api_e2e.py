@@ -18,8 +18,9 @@ import backend.core.auth as core_auth
 import backend.core.security as sec
 import backend.storage.backup as bkp
 from backend.app import create_app
+from backend.content.catalog import get_advanced_trpg_scenario, resolve_effective_project_for_chat
 from backend.content.swat2_preset import SWAT2_SYSTEM_PROMPT
-from backend.storage.db import reset_db_cache
+from backend.storage.db import get_user_db, reset_db_cache
 
 
 class ApiE2ETests(unittest.TestCase):
@@ -85,11 +86,11 @@ class ApiE2ETests(unittest.TestCase):
         self.assertEqual(r_pre.status_code, 200)
         self.assertIn("hardware", r_pre.json())
 
-        # Explore returns 6 handcrafted flagship campaigns (with 特警败北模拟器2 first)
+        # Explore returns ONLY SWAT2 as standalone flagship card (5 TRPG campaigns integrated in proj_default)
         r_exp = self.client.get("/api/explore")
         self.assertEqual(r_exp.status_code, 200)
         apps = r_exp.json()["apps"]
-        self.assertEqual(len(apps), 6)
+        self.assertEqual(len(apps), 1)
         self.assertEqual(apps[0]["id"], "camp_swat_defeat_2")
 
         # Install & verify 特警败北模拟器2 preset + static assets
@@ -126,20 +127,77 @@ class ApiE2ETests(unittest.TestCase):
         self.assertEqual(r_reinstall.json()["project"]["description"], "玩家自定义简介测试")
         self.assertTrue(r_reinstall.json()["project"]["system_prompt"].endswith("# 自定义补充"))
 
+        # Explore preset list has ONLY SWAT2 (the 5 campaigns are integrated into proj_default)
+        explore_apps = self.client.get("/api/explore").json()["apps"]
+        self.assertEqual([a["id"] for a in explore_apps], ["camp_swat_defeat_2"])
+
+        # /api/trpg/scenarios exposes all 5 complete campaigns in ZH
+        sc_res = self.client.get("/api/trpg/scenarios")
+        self.assertEqual(sc_res.status_code, 200)
+        scenarios_zh = sc_res.json()["scenarios"]
+        self.assertEqual(
+            [s["id"] for s in scenarios_zh],
+            ["camp_ashbell", "camp_fogport", "camp_swordspy", "camp_neon2089", "camp_frontier_party"],
+        )
+
+        # Launching camp_ashbell via explore/install or /api/chats attaches it to proj_default cleanly
         r_inst = self.client.post("/api/explore/install", json={"app_id": "camp_ashbell"}, headers=self.hdr)
         self.assertEqual(r_inst.status_code, 200)
         inst_data = r_inst.json()
-        self.assertEqual(inst_data["project"]["id"], "camp_ashbell")
+        self.assertEqual(inst_data["project"]["id"], "proj_default")
+        self.assertEqual(inst_data["scenario_id"], "camp_ashbell")
         chat_id = inst_data["chat_id"]
+        # Confirm standalone camp_ashbell card was NOT created
+        proj_ids = {p["id"] for p in self.client.get("/api/projects").json()}
+        self.assertNotIn("camp_ashbell", proj_ids)
 
-        # Dice roll attached to chat
+        # Roll dice respects bound scenario rulesets (d20 for ashbell, d100 for fogport, 2d6 for neon2089)
         r_roll = self.client.post(
             f"/api/chats/{chat_id}/roll",
-            json={"expression": "1d20+2", "difficulty": 12, "skill": "潜行"},
+            json={"difficulty": 12, "skill": "潜行"},
             headers=self.hdr,
         )
         self.assertEqual(r_roll.status_code, 200)
-        self.assertIn("total", r_roll.json()["roll"])
+        self.assertEqual(r_roll.json()["roll"]["ruleset"], "d20")
+
+        c_fog = self.client.post("/api/chats", json={"project_id": "proj_default", "scenario_id": "camp_fogport"}, headers=self.hdr).json()
+        r_fog = self.client.post(f"/api/chats/{c_fog['id']}/roll", json={"skill": "侦查"}, headers=self.hdr)
+        self.assertEqual(r_fog.status_code, 200)
+        self.assertEqual(r_fog.json()["roll"]["ruleset"], "d100")
+
+        c_neon = self.client.post("/api/chats", json={"project_id": "proj_default", "scenario_id": "camp_neon2089"}, headers=self.hdr).json()
+        r_neon = self.client.post(f"/api/chats/{c_neon['id']}/roll", json={"skill": "骇入"}, headers=self.hdr)
+        self.assertEqual(r_neon.status_code, 200)
+        self.assertEqual(r_neon.json()["roll"]["ruleset"], "2d6")
+
+        # Empty proj_default chat + /apply_scenario for camp_frontier_party installs 3 cards, group_config, opening & exact prompt/lore
+        empty_def = self.client.post("/api/chats", json={"project_id": "proj_default"}, headers=self.hdr).json()
+        self.assertEqual(empty_def["messages"], [])
+        applied_res = self.client.post(
+            f"/api/chats/{empty_def['id']}/apply_scenario",
+            json={"scenario_id": "camp_frontier_party"},
+            headers=self.hdr,
+        )
+        self.assertEqual(applied_res.status_code, 200)
+        applied_chat = applied_res.json()["chat"]
+        self.assertEqual(applied_chat["variables"]["_scenario_id"], "camp_frontier_party")
+        self.assertTrue(applied_chat["group_config"]["enabled"])
+        self.assertEqual(len(applied_chat["group_config"]["members"]), 3)
+        self.assertEqual(len(applied_chat["messages"]), 1)
+        self.assertIn("古天文台", applied_chat["messages"][0]["content"])
+
+        # Runtime resolver injects exact scenario system_prompt & world_book verbatim
+        db = get_user_db("player")
+        eff = resolve_effective_project_for_chat(db.get_project("proj_default") or {}, applied_chat, lang="zh-CN")
+        sc_frontier = get_advanced_trpg_scenario("camp_frontier_party", "zh-CN")
+        assert sc_frontier is not None
+        self.assertEqual(eff["system_prompt"], sc_frontier["system_prompt"])
+        self.assertEqual(eff["world_book"], sc_frontier["world_book"])
+
+        # Clearing history unbinds the scenario cleanly
+        cleared = self.client.put(f"/api/chats/{empty_def['id']}", json={"clear_history": True}, headers=self.hdr).json()
+        self.assertNotIn("_scenario_id", cleared["variables"])
+        self.assertFalse(cleared["group_config"]["enabled"])
 
         # Models, settings, presets (personas endpoint removed in 2.1)
         self.assertEqual(self.client.get("/api/models").status_code, 200)
@@ -153,17 +211,19 @@ class ApiE2ETests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/personas").status_code, 404)
         self.assertEqual(self.client.get("/api/presets").status_code, 200)
 
-        # Switch language to en-US -> built-in projects & explore apps switch cleanly, custom cards stay untouched
+        # Switch language to en-US -> built-in projects, scenarios & explore apps switch cleanly, custom cards stay untouched
         r_lang_en = self.client.post("/api/settings", json={"language": "en-US"}, headers=self.hdr)
         self.assertEqual(r_lang_en.status_code, 200)
         en_projs = {p["id"]: p for p in self.client.get("/api/projects").json()}
         self.assertEqual(en_projs["proj_fast_trpg"]["name"], "Quick TRPG")
-        self.assertEqual(en_projs["camp_ashbell"]["name"], "Ashbell Belfry: Saintess & Inquisitor")
+        self.assertEqual(en_projs["proj_default"]["name"], "Advanced TRPG")
         # Customized camp_swat_defeat_2 from earlier step must preserve user edits across language toggle
         self.assertEqual(en_projs["camp_swat_defeat_2"]["description"], "玩家自定义简介测试")
         en_exp = {p["id"]: p for p in self.client.get("/api/explore").json()["apps"]}
+        self.assertEqual(set(en_exp.keys()), {"camp_swat_defeat_2"})
         self.assertEqual(en_exp["camp_swat_defeat_2"]["name"], "SWAT Defeat Simulator 2")
-        self.assertEqual(en_exp["camp_ashbell"]["name"], "Ashbell Belfry: Saintess & Inquisitor")
+        en_scenarios = {s["id"]: s for s in self.client.get("/api/trpg/scenarios").json()["scenarios"]}
+        self.assertEqual(en_scenarios["camp_ashbell"]["name"], "Ashbell Belfry: Saintess & Inquisitor")
         # Customize a project then toggle back to zh-CN -> customized project is preserved
         custom_fast = dict(en_projs["proj_fast_trpg"])
         custom_fast["name"] = "My Custom Fast Card"
@@ -171,7 +231,8 @@ class ApiE2ETests(unittest.TestCase):
         self.client.post("/api/settings", json={"language": "zh-CN"}, headers=self.hdr)
         zh_projs = {p["id"]: p for p in self.client.get("/api/projects").json()}
         self.assertEqual(zh_projs["proj_fast_trpg"]["name"], "My Custom Fast Card")
-        self.assertEqual(zh_projs["camp_ashbell"]["name"], "灰雾钟楼：圣女与审讯官")
+        zh_scenarios = {s["id"]: s for s in self.client.get("/api/trpg/scenarios").json()["scenarios"]}
+        self.assertEqual(zh_scenarios["camp_ashbell"]["name"], "灰雾钟楼：圣女与审讯官")
 
         # Create project & chat directly
         r_proj = self.client.post(

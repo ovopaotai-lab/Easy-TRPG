@@ -528,6 +528,20 @@ export interface CharacterCard {
   tags?: string[];
 }
 
+export interface AdvancedScenarioSummary {
+  id: string;
+  name: string;
+  category: string;
+  ruleset: "d20" | "d100" | "2d6" | "narrative" | string;
+  description: string;
+  detailed_description?: string;
+  tags: string[];
+  opening_greetings: Array<{ id: string; title: string; content: string }>;
+  world_book_count: number;
+  bundled_cards_count: number;
+  group_enabled: boolean;
+}
+
 export interface PromptPreset {
   id: string;
   name: string;

@@ -215,6 +215,116 @@ class HistoryOptimizerTests(unittest.TestCase):
             self.assertNotIn("<status>", opt_msgs[1]["prompt_content"])
             self.assertIn("<status>", opt_msgs[3]["prompt_content"])
 
+    def test_preserves_multi_turn_panel_exemplars_and_anti_spiral(self) -> None:
+        db = get_user_db("multi_panel_user")
+        proj = cfg.normalize_project_schema(
+            {
+                "id": "proj_swat_like",
+                "name": "战术特警测试",
+                "system_prompt": "必须输出 <details> 面板与行动推荐。",
+            }
+        )
+        db.save_project(proj)
+        chat = db.create_chat("chat_multi_1", "proj_swat_like", title="多轮面板锚点")
+        cid = chat["id"]
+
+        def _make_full_turn(idx: int) -> str:
+            return (
+                f"第{idx}回合正文推进：雨夜潜入东侧防线，走廊警戒红灯闪烁。\n"
+                "---\n【潜行阶段】推进防线；外线暂无暴露。\n\n"
+                "<details open>\n<summary>主角信息</summary>\n"
+                f"**HP:** {100 - idx}/100\n**主武器：** HK416 突击步枪\n</details>\n\n"
+                "<details open>\n<summary>行动推荐</summary>\n"
+                "1. 继续潜行侦察\n2. 呼叫队友掩护\n"
+                "</details>"
+            )
+
+        parent = ""
+        for idx in range(1, 13):
+            parent = db.append_node(cid, parent, "user", f"行动 {idx}", f"行动 {idx}")
+            full_t = _make_full_turn(idx)
+            parent = db.append_node(cid, parent, "assistant", full_t, full_t)
+
+        # Case A: 12 intact panel turns -> keep last 3 full exemplars & inject Layer-2 continuity directive
+        full_chat = db.get_chat_full(cid)
+        assembled, log_snap, _ = asyncio.run(
+            assemble_kv_friendly_prompt(
+                db=db,
+                username="multi_panel_user",
+                project_data=proj,
+                chat_data=full_chat,
+                settings=dict(cfg.DEFAULT_SETTINGS),
+                user_display_text="继续侦察",
+                turn_images=[],
+                turn_char_cards=[],
+            )
+        )
+        asst_msgs = [m["content"] for m in assembled if m["role"] == "assistant"]
+        self.assertEqual(len(asst_msgs), 12)
+        self.assertEqual(log_snap["history_optimization"]["kept_full_turns"], 3)
+        self.assertEqual(log_snap["history_optimization"]["optimized_turns"], 9)
+        self.assertEqual(sum(1 for c in asst_msgs if "<details" in c), 3)
+        self.assertTrue(all("<details" in c for c in asst_msgs[-3:]))
+        sys_tail = [m["content"] for m in assembled[1:] if m["role"] == "system"]
+        self.assertTrue(any("格式延续要求" in s for s in sys_tail))
+
+        # Case B: anti-death-spiral when latest turn was truncated without panels
+        trunc_only = "第13回合正文推进：警报骤响，阴影中传来脚步。\n---\n【潜行阶段】局势骤紧。"
+        db.append_node(cid, parent, "assistant", trunc_only, trunc_only)
+        chat_after_trunc = db.get_chat_full(cid)
+        assembled2, log_snap2, _ = asyncio.run(
+            assemble_kv_friendly_prompt(
+                db=db,
+                username="multi_panel_user",
+                project_data=proj,
+                chat_data=chat_after_trunc,
+                settings=dict(cfg.DEFAULT_SETTINGS),
+                user_display_text="查看走廊",
+                turn_images=[],
+                turn_char_cards=[],
+            )
+        )
+        asst_msgs2 = [m["content"] for m in assembled2 if m["role"] == "assistant"]
+        # Latest truncated turn does NOT wipe out the 3 intact panel exemplars!
+        self.assertEqual(sum(1 for c in asst_msgs2 if "<details" in c), 3)
+        self.assertGreaterEqual(log_snap2["history_optimization"]["kept_full_turns"], 3)
+
+    def test_episodic_recall_strips_think_and_restricts_to_evicted_ids(self) -> None:
+        from backend.core.memory import recall_episodic_snippets
+
+        db = get_user_db("recall_filter_user")
+        proj = cfg.normalize_project_schema({"id": "proj_rec", "name": "召回过滤测试"})
+        db.save_project(proj)
+        chat = db.create_chat("chat_rec_1", "proj_rec", title="召回")
+        cid = chat["id"]
+        n_old = db.append_node(
+            cid,
+            "",
+            "assistant",
+            "<think>内部机密推理关键字暗桩密码不应该出现</think>\n旧回合正文提到暗桩密码藏在钟楼底层。",
+            "旧回合正文提到暗桩密码藏在钟楼底层。",
+        )
+        n_sibling = db.append_node(
+            cid,
+            n_old,
+            "assistant",
+            "<think>废弃分支里的暗桩密码干扰推理</think>\n这是被重生成的废弃分支暗桩密码。",
+            "这是被重生成的废弃分支暗桩密码。",
+        )
+        hits = recall_episodic_snippets(
+            db,
+            cid,
+            "暗桩密码",
+            excluded_node_ids=set(),
+            allowed_node_ids={n_old},
+            limit=3,
+        )
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["node_id"], n_old)
+        self.assertNotIn("<think>", hits[0]["snippet"])
+        self.assertNotIn("内部机密推理", hits[0]["snippet"])
+        self.assertNotIn(n_sibling, {h["node_id"] for h in hits})
+
 
 if __name__ == "__main__":
     unittest.main()

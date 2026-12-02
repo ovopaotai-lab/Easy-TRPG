@@ -9,15 +9,15 @@ export function StateHudPanel({ state }: { state?: GameState }) {
     activeChat,
     activeProjectId,
     projects,
-    isStreaming,
-    streamingChatId,
-    liveAutoDiceRoll,
-    liveAutoDiceChatId,
+    streamingByChat,
     lang,
     selectChat,
     notify,
   } = useAppStore();
   const isEn = lang === "en-US";
+  const activeStream = activeChat?.id ? streamingByChat[activeChat.id] : undefined;
+  const isStreaming = Boolean(activeStream);
+  const liveAutoDiceRoll = activeStream?.liveAutoDiceRoll ?? null;
   const [editing, setEditing] = useState(false);
   const [jsonText, setJsonText] = useState("");
 
@@ -39,7 +39,7 @@ export function StateHudPanel({ state }: { state?: GameState }) {
         out.push(dr);
       }
     }
-    if (liveAutoDiceRoll && liveAutoDiceChatId === activeChat?.id) {
+    if (liveAutoDiceRoll) {
       const last = out[out.length - 1];
       const isDup =
         last &&
@@ -52,13 +52,13 @@ export function StateHudPanel({ state }: { state?: GameState }) {
       }
     }
     return out;
-  }, [activeChat?.id, activeChat?.messages, liveAutoDiceRoll, liveAutoDiceChatId]);
+  }, [activeChat?.id, activeChat?.messages, liveAutoDiceRoll]);
 
   const currentTurnRoll = useMemo<DiceRollResult | null>(() => {
-    if (isStreaming && (!streamingChatId || streamingChatId === activeChat?.id)) {
-      return liveAutoDiceRoll && liveAutoDiceChatId === activeChat?.id ? liveAutoDiceRoll : null;
+    if (isStreaming) {
+      return liveAutoDiceRoll;
     }
-    if (liveAutoDiceRoll && liveAutoDiceChatId === activeChat?.id) {
+    if (liveAutoDiceRoll) {
       return liveAutoDiceRoll;
     }
     const msgs = activeChat?.messages || [];
@@ -75,7 +75,7 @@ export function StateHudPanel({ state }: { state?: GameState }) {
       return null;
     }
     return last.dice_rolls && last.dice_rolls.length > 0 ? last.dice_rolls[last.dice_rolls.length - 1] : null;
-  }, [activeChat?.id, activeChat?.messages, isStreaming, streamingChatId, liveAutoDiceRoll, liveAutoDiceChatId]);
+  }, [activeChat?.id, activeChat?.messages, isStreaming, liveAutoDiceRoll]);
 
   const historyRolls = useMemo<DiceRollResult[]>(() => {
     if (!currentTurnRoll) return allRolls.slice().reverse().slice(0, 6);

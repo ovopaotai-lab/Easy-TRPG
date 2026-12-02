@@ -72,7 +72,7 @@ class Swat2AutoDiceTests(unittest.TestCase):
 
         settle_msgs = _sample_messages(opening=guard_open, stage="结算阶段")
         r_med = evaluate_swat2_auto_roll("3. 【先用医疗包】处理右胸侧淤痛", settle_msgs, None, forced_roll=55, forced_u=0.4)
-        self.assertIsNotNone(r_med)
+        self.assertIsNone(r_med)
         self.assertIsNone(evaluate_swat2_auto_roll("回基地结算继续下一轮", settle_msgs, None, forced_roll=55, forced_u=0.4))
 
         guard_msgs = _sample_messages(opening=guard_open, stage="潜行阶段")
@@ -117,6 +117,25 @@ class Swat2AutoDiceTests(unittest.TestCase):
         # Meta instruction should not roll
         stealth_msgs = _sample_messages(opening=opening, stage="潜行阶段")
         self.assertIsNone(evaluate_swat2_auto_roll("文风不要太长，换第一人称", stealth_msgs, None))
+
+        # Routine non-critical actions / untagged observational choices must NOT trigger a roll every turn
+        self.assertIsNone(evaluate_swat2_auto_roll("3", stealth_msgs, None))
+        self.assertIsNone(evaluate_swat2_auto_roll("先静静观察走廊情况，和队友低声商量路线", stealth_msgs, None))
+        self.assertIsNone(evaluate_swat2_auto_roll("检查门口监控并保持警戒", stealth_msgs, None))
+
+        free_msgs = _sample_messages(opening=opening, stage="自由阶段")
+        self.assertIsNone(evaluate_swat2_auto_roll("去军械库买一把战术手电并和队友聊天", free_msgs, None))
+        briefing_msgs = _sample_messages(opening=opening, stage="任务开始阶段")
+        self.assertIsNone(evaluate_swat2_auto_roll("听取行动简报并核对地图", briefing_msgs, None))
+
+        # Explicitly dice-tagged choice (🎲) DOES trigger a roll even for social/subtle tactics
+        tagged_msgs = _sample_messages(
+            opening=opening,
+            stage="潜行阶段",
+            choices="1. 继续隐蔽观察\n2. 正面突击\n3. 与线人虚与委蛇 【🎲话术检定】\n",
+        )
+        r_tagged = evaluate_swat2_auto_roll("3", tagged_msgs, None, forced_roll=65, forced_u=0.2)
+        self.assertIsNotNone(r_tagged)
 
         # Numbered choice selection resolves to the recommended risky decision
         roll = evaluate_swat2_auto_roll("1", stealth_msgs, None, forced_roll=65, forced_u=0.2)

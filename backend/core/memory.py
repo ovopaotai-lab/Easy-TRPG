@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from backend.storage.db import UserDatabase
+from backend.trpg.stream_parser import strip_thinking_blocks
 
 logger = logging.getLogger("easy_trpg.memory")
+
+_RECALL_NOISE_TAG_RE = re.compile(
+    r"</?(?:details|summary|status|state_patch|memory)(?:\s+[^>]*)?>|＜/?status＞",
+    re.IGNORECASE,
+)
 
 
 def build_frozen_chapters_block(chapters: List[Dict[str, Any]], lang: str = "zh-CN") -> str:
@@ -26,12 +32,25 @@ def build_frozen_chapters_block(chapters: List[Dict[str, Any]], lang: str = "zh-
     return "\n".join(lines) if len(lines) > 1 else ""
 
 
+def _sanitize_recalled_snippet(raw_snip: str) -> str:
+    """Remove raw <think> fragments and markup tags before injecting recalled snippets into prompts."""
+    txt = str(raw_snip or "").strip()
+    if not txt:
+        return ""
+    txt = strip_thinking_blocks(txt)
+    txt = re.sub(r"<think(?:ing)?>[\s\S]*$", "", txt, flags=re.IGNORECASE)
+    txt = _RECALL_NOISE_TAG_RE.sub(" ", txt)
+    txt = re.sub(r"\s+", " ", txt).strip()
+    return txt[:220]
+
+
 def recall_episodic_snippets(
     db: UserDatabase,
     chat_id: str,
     query_text: str,
     *,
     excluded_node_ids: set[str],
+    allowed_node_ids: Optional[set[str]] = None,
     limit: int = 3,
 ) -> List[Dict[str, Any]]:
     """Tier 3: Search older conversation turns outside the active window via FTS5."""
@@ -46,9 +65,11 @@ def recall_episodic_snippets(
         nid = str(item.get("node_id") or "")
         if not nid or nid in excluded_node_ids:
             continue
-        snip = str(item.get("snippet") or "").strip()
-        if snip:
-            hits.append({"node_id": nid, "role": item.get("role", ""), "snippet": snip[:220]})
+        if allowed_node_ids is not None and nid not in allowed_node_ids:
+            continue
+        snip = _sanitize_recalled_snippet(str(item.get("snippet") or ""))
+        if len(snip) >= 12:
+            hits.append({"node_id": nid, "role": item.get("role", ""), "snippet": snip})
         if len(hits) >= limit:
             break
     return hits

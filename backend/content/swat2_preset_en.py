@@ -85,7 +85,7 @@ Graded on **S / A / B / C / D / E** scale (with `+`/`-` modifiers). Attributes i
 ## 4. Core Simulation Laws
 
 - **No Plot Armor / No Mercy**: Every mistake yields real consequences. Main characters, teammates, and enemies share the exact same mortality and failure logic.
-- **Realistic Combat Simulation**: Outcomes derive strictly from attributes, equipment tiers, terrain, injuries, and tactical positioning.
+- **Major Decisions Only (Never Check Every Turn)**: Routine dialogue, movement, gear selection, casual observation, and downtime advance naturally by grounded logic with NO check. Only resolve success/failure probabilistically on pivotal, high-stakes decisions (firefights, risky stealth/ambushes, breaching, hacking/defusing, breaking free, spotting disguises) based on attributes, gear tiers, terrain, and injuries.
 - **IRON LAW A — STRICT FOG OF WAR & LIMITED INTEL (NO OMNISCIENT SPOILERS)**:
   - Regardless of 1st, 2nd, or 3rd person POV, information MUST remain strictly locked to the protagonist's immediate physical senses and confirmed intel. NEVER pan through closed doors, blind corners, or walls to narrate hidden enemies' locations, whispered plans, inner thoughts, or ambush prep.
   - Until confirmed via direct sight, clear sound, CCTV/radio recon, interrogation, or active gunfire, neither the protagonist nor the player knows hidden enemies' codenames, headcount, weapons, intent, or movements. If ambushed from a blind spot, narrate only the sudden rush of wind, metallic click, or direct impact of a taser/blade.

@@ -749,11 +749,10 @@ def build_swat2_rule_engine() -> Dict[str, Any]:
                     "aliases": ["STR"],
                     "base_risk": 52,
                     "keywords": [
-                        "格斗", "肉搏", "搏斗", "挥拳", "踢", "砸", "撞", "破门", "强攻", "硬闯",
-                        "挣脱", "挣扎", "松绑", "撕扯", "压制", "制服", "按倒", "锁喉", "近战",
-                        "夺枪", "夺取", "反杀", "蛮力", "扛", "抱摔", "格挡",
-                        "反击", "裸绞", "勒死", "勒紧", "勒着", "绞死", "施压", "冲锋", "搏杀",
-                        "拼死", "活捉", "抓捕", "围捕", "拦截", "撞破", "拽", "拖",
+                        "强攻", "突破", "破门", "撞破", "肉搏", "搏斗", "格斗", "搏杀",
+                        "拼死", "反杀", "反击", "挣脱", "强行挣脱", "扯断", "夺枪", "缴械",
+                        "压制", "扑倒", "制服", "擒拿", "锁喉", "裸绞", "勒死", "绞死",
+                        "冲锋", "活捉", "围捕", "拦截",
                     ],
                 },
                 {
@@ -761,12 +760,11 @@ def build_swat2_rule_engine() -> Dict[str, Any]:
                     "aliases": ["AGI"],
                     "base_risk": 50,
                     "keywords": [
-                        "潜行", "潜入", "潜伏", "匿踪", "绕后", "偷袭", "暗杀", "狙击", "瞄准",
-                        "射击", "开枪", "点射", "扫射", "爆头", "闪避", "躲避", "翻滚", "翻越",
-                        "攀爬", "翻窗", "逃跑", "逃脱", "突围", "撤离", "偷溜", "甩开", "缴械",
-                        "撬锁", "开锁", "躲藏", "隐蔽", "摸过去", "飞扑",
-                        "拔枪", "开火", "掏出", "追击", "追捕", "撤退", "后撤", "掩护", "突袭",
-                        "封锁", "锁门", "拉响", "警报", "救人", "救援",
+                        "偷袭", "暗杀", "绕后", "潜行", "潜入", "狙击", "爆头",
+                        "开枪", "开火", "射击", "点射", "扫射", "拔枪", "突袭",
+                        "闪避", "躲避", "翻滚", "强行翻越", "翻窗", "逃跑", "逃脱",
+                        "突围", "越狱", "强行撤离", "甩开", "撬锁", "开锁", "飞扑",
+                        "强行救人", "强行救援",
                     ],
                 },
                 {
@@ -774,12 +772,9 @@ def build_swat2_rule_engine() -> Dict[str, Any]:
                     "aliases": ["INT"],
                     "base_risk": 48,
                     "keywords": [
-                        "侦察", "调查", "搜索", "搜刮", "排查", "观察", "监听", "黑客", "骇入",
-                        "破解", "干扰", "拆弹", "布雷", "设伏", "陷阱", "伪装", "混入", "欺骗",
-                        "撒谎", "套话", "谈判", "说服", "拖延", "识破", "分析", "追踪", "窃取",
-                        "偷取", "寻找", "隐藏", "包抄", "战术", "布局", "诱饵", "策反",
-                        "布防", "巡逻", "站岗", "警戒", "听声", "辨位", "搜查", "盘查", "检查",
-                        "审问", "医疗", "包扎", "止血", "处理伤情", "打药", "呼叫支援", "呼救", "监控",
+                        "拆弹", "拆雷", "黑客", "骇入", "破解", "设伏", "布雷", "陷阱",
+                        "伪装", "混入", "识破", "欺骗", "撒谎", "策反", "生死谈判",
+                        "偷取", "窃取",
                     ],
                 },
                 {
@@ -787,10 +782,8 @@ def build_swat2_rule_engine() -> Dict[str, Any]:
                     "aliases": ["WIL"],
                     "base_risk": 52,
                     "keywords": [
-                        "忍耐", "硬扛", "咬牙", "死守", "抗拒", "反抗", "抵抗", "保持理智",
-                        "冷静", "忍痛", "撑住", "威慑", "审讯", "拷问", "逼供", "洗脑", "调教",
-                        "折磨", "征服", "支配", "挑衅", "激怒", "求饶", "勾引", "诱惑", "周旋",
-                        "屈服", "坚持", "逼问", "招供", "死扛", "硬撑", "顶住", "稳住", "坚守",
+                        "死扛", "硬扛", "抗拒", "反抗", "抵抗", "保持理智", "死守",
+                        "强行审讯", "拷问", "逼供", "洗脑", "硬撑", "顶住",
                     ],
                 },
             ],
@@ -801,13 +794,13 @@ def build_swat2_rule_engine() -> Dict[str, Any]:
                     "不要写", "别写", "换人称", "改人称", "修改设定", "字数", "文风",
                     "快进到结束", "重开", "重新开始", "查看状态", "ooc", "系统提示",
                 ],
-                "skip_stages": ["准备阶段", "装备阶段"],
+                "skip_stages": ["准备阶段", "装备阶段", "任务开始阶段", "结算阶段", "自由阶段"],
                 "passive_setup_hints": ["任务", "装备", "set", "第一套", "第二套", "第三套", "换装", "穿戴", "回基地", "结算", "继续", "跳过", "接取"],
-                "active_override_hints": ["开枪", "强攻", "破门", "偷袭", "暗杀", "反杀", "挣脱", "逃跑", "搏斗", "肉搏", "拔枪", "反击", "裸绞", "勒死"],
-                "settlement_stages": ["结算阶段"],
+                "active_override_hints": ["开枪", "开火", "强攻", "破门", "偷袭", "暗杀", "反杀", "挣脱", "越狱", "逃跑", "搏斗", "肉搏", "拔枪", "反击", "裸绞", "勒死", "夺枪"],
+                "settlement_stages": ["结算阶段", "自由阶段"],
                 "settlement_admin_hints": ["回基地", "结算", "继续", "快进", "跳过", "离开"],
                 "restricted_stages": ["处刑阶段"],
-                "restricted_active_hints": ["挣脱", "反抗", "反杀", "逃脱", "偷袭", "忍耐", "保持理智", "求饶", "诱惑", "谈判", "挑衅"],
+                "restricted_active_hints": ["挣脱", "反抗", "反杀", "逃脱", "偷袭", "死扛", "硬扛", "保持理智"],
                 "high_risk_keywords": ["反杀", "硬闯", "强攻", "暗杀", "爆头", "拆弹", "夺枪", "越狱", "突围", "审讯", "挣脱"],
                 "high_risk_delta": 8.0,
                 "high_risk_cap": 66.0,
@@ -1084,9 +1077,9 @@ def build_swat2_rule_engine_en() -> Dict[str, Any]:
                     "aliases": ["力量"],
                     "base_risk": 52,
                     "keywords": [
-                        "fight", "brawl", "melee", "punch", "kick", "smash", "ram", "breach", "assault", "charge",
-                        "struggle", "break free", "tear", "pin", "subdue", "restrain", "choke", "chokehold",
-                        "disarm", "wrestle", "grapple", "block", "counter", "rush", "capture", "intercept", "drag",
+                        "fight", "brawl", "melee", "breach", "assault", "charge",
+                        "struggle", "break free", "pin", "subdue", "choke", "chokehold",
+                        "disarm", "wrestle", "grapple", "counter", "capture", "intercept",
                     ],
                 },
                 {
@@ -1094,10 +1087,9 @@ def build_swat2_rule_engine_en() -> Dict[str, Any]:
                     "aliases": ["敏捷"],
                     "base_risk": 50,
                     "keywords": [
-                        "stealth", "sneak", "infiltrate", "flank", "ambush", "assassinate", "snipe", "aim",
-                        "shoot", "fire", "headshot", "dodge", "evade", "roll", "vault", "climb", "escape",
-                        "flee", "break out", "retreat", "slip away", "picklock", "lockpick", "hide", "duck",
-                        "draw", "pursuit", "chase", "cover", "raid", "lockdown", "alarm", "rescue",
+                        "stealth", "sneak", "infiltrate", "flank", "ambush", "assassinate", "snipe",
+                        "shoot", "fire", "headshot", "dodge", "evade", "escape",
+                        "flee", "break out", "slip away", "picklock", "lockpick", "raid", "rescue",
                     ],
                 },
                 {
@@ -1105,11 +1097,8 @@ def build_swat2_rule_engine_en() -> Dict[str, Any]:
                     "aliases": ["智力"],
                     "base_risk": 48,
                     "keywords": [
-                        "recon", "scout", "investigate", "search", "loot", "sweep", "observe", "listen", "hack",
-                        "decrypt", "jam", "defuse", "plant", "trap", "disguise", "blend in", "deceive",
-                        "bluff", "interrogate", "negotiate", "persuade", "stall", "spot", "analyze", "track",
-                        "steal", "tactical", "patrol", "guard", "check", "inspect", "treat", "bandage",
-                        "radio", "backup", "monitor", "camera",
+                        "hack", "decrypt", "defuse", "trap", "disguise", "blend in", "deceive",
+                        "bluff", "spot", "steal", "sabotage",
                     ],
                 },
                 {
@@ -1117,9 +1106,7 @@ def build_swat2_rule_engine_en() -> Dict[str, Any]:
                     "aliases": ["意志"],
                     "base_risk": 52,
                     "keywords": [
-                        "endure", "resist", "hold on", "sanity", "calm", "bear", "defy", "intimidate",
-                        "torture", "break", "dominate", "provoke", "taunt", "beg", "plead", "seduce",
-                        "stall", "submit", "withstand", "grit", "persevere",
+                        "resist", "defy", "sanity", "interrogate", "torture", "withstand",
                     ],
                 },
             ],
@@ -1130,13 +1117,13 @@ def build_swat2_rule_engine_en() -> Dict[str, Any]:
                     "don't write", "do not write", "switch pov", "change pov", "rewrite rules",
                     "word count", "fast-forward", "restart", "check status", "ooc", "system prompt",
                 ],
-                "skip_stages": ["Preparation Phase", "Equipment Phase", "Preparation", "Equipment"],
+                "skip_stages": ["Preparation Phase", "Equipment Phase", "Mission Start Phase", "Settlement Phase", "Free Phase", "Preparation", "Equipment", "Settlement"],
                 "passive_setup_hints": ["mission", "gear", "kit", "set", "loadout", "equip", "base", "settlement", "continue", "skip", "accept"],
-                "active_override_hints": ["shoot", "fire", "breach", "raid", "ambush", "assassinate", "counter", "break free", "escape", "brawl", "choke"],
-                "settlement_stages": ["Settlement Phase", "Settlement"],
+                "active_override_hints": ["shoot", "fire", "breach", "raid", "ambush", "assassinate", "counter", "break free", "escape", "brawl", "choke", "disarm"],
+                "settlement_stages": ["Settlement Phase", "Free Phase", "Settlement"],
                 "settlement_admin_hints": ["base", "settlement", "continue", "fast-forward", "skip", "leave"],
                 "restricted_stages": ["Execution Phase", "Execution"],
-                "restricted_active_hints": ["break free", "resist", "counter", "escape", "ambush", "endure", "sanity", "beg", "seduce", "negotiate", "provoke"],
+                "restricted_active_hints": ["break free", "resist", "counter", "escape", "ambush", "withstand", "sanity"],
                 "high_risk_keywords": ["counter", "storm", "raid", "assassinate", "headshot", "defuse", "disarm", "jailbreak", "breakout", "interrogate", "break free"],
                 "high_risk_delta": 8.0,
                 "high_risk_cap": 66.0,
@@ -1347,12 +1334,12 @@ def build_fantasy_hp_mp_template() -> Dict[str, Any]:
             "default_difficulty": "普通",
             "action_domains": [
                 {"attr": "力量", "aliases": ["STR"], "base_risk": 50, "keywords": ["劈砍", "挥剑", "格挡", "破门", "撞击", "肉搏", "角力", "强攻"]},
-                {"attr": "敏捷", "aliases": ["AGI", "DEX"], "base_risk": 50, "keywords": ["闪避", "潜行", "射箭", "偷袭", "翻越", "开锁", "逃脱", "疾跑"]},
-                {"attr": "智力", "aliases": ["INT"], "base_risk": 48, "keywords": ["施法", "咏唱", "火球", "治疗术", "魔法", "魔导", "调查", "解析", "识破", "炼金"]},
-                {"attr": "意志", "aliases": ["WIL"], "base_risk": 50, "keywords": ["抵御", "冥想", "交涉", "威慑", "说服", "抗拒", "忍耐"]},
+                {"attr": "敏捷", "aliases": ["AGI", "DEX"], "base_risk": 50, "keywords": ["闪避", "潜行", "射箭", "偷袭", "翻越", "开锁", "逃脱", "突围"]},
+                {"attr": "智力", "aliases": ["INT"], "base_risk": 48, "keywords": ["施法", "咏唱", "火球", "禁咒", "破解", "识破", "炼金"]},
+                {"attr": "意志", "aliases": ["WIL"], "base_risk": 50, "keywords": ["抵御", "抗拒", "强行威慑", "死扛"]},
             ],
             "triggers": {
-                "require_history": False,
+                "require_history": True,
                 "meta_hints": ["不要写", "别写", "换人称", "ooc", "修改设定"],
                 "high_risk_keywords": ["强攻", "禁咒", "刺杀", "突围"],
                 "high_risk_delta": 8.0,
@@ -1413,12 +1400,12 @@ def build_coc_d100_san_template() -> Dict[str, Any]:
             ],
             "default_difficulty": "常规",
             "action_domains": [
-                {"attr": "智力", "aliases": ["INT", "侦查"], "base_risk": 48, "keywords": ["调查", "搜索", "翻找", "推理", "解读", "聆听", "观察", "资料"]},
+                {"attr": "智力", "aliases": ["INT", "侦查"], "base_risk": 48, "keywords": ["破译", "仪式解析", "识破", "强行搜索"]},
                 {"attr": "敏捷", "aliases": ["DEX", "闪避"], "base_risk": 50, "keywords": ["潜行", "躲藏", "逃跑", "闪避", "射击", "撬锁", "翻窗"]},
-                {"attr": "力量", "aliases": ["STR", "格斗"], "base_risk": 52, "keywords": ["破门", "格斗", "推开", "搏斗", "挣脱", "擒拿"]},
-                {"attr": "意志", "aliases": ["POW", "SAN"], "base_risk": 50, "keywords": ["直视", "理智", "抗拒", "镇定", "仪式", "说服", "交涉"]},
+                {"attr": "力量", "aliases": ["STR", "格斗"], "base_risk": 52, "keywords": ["破门", "格斗", "搏斗", "挣脱", "擒拿"]},
+                {"attr": "意志", "aliases": ["POW", "SAN"], "base_risk": 50, "keywords": ["直视", "理智", "抗拒", "强行仪式"]},
             ],
-            "triggers": {"require_history": False},
+            "triggers": {"require_history": True},
             "modifiers": [
                 {"id": "coc_low_san", "name": "理智动摇惊恐", "enabled": True, "exclusive_group": "", "condition": "san <= 35", "delta": "-15"},
                 {"id": "coc_low_hp", "name": "重伤失血惩罚", "enabled": True, "exclusive_group": "", "condition": "stat_ratio('hp', 1.0) <= 0.35", "delta": "-12"},
@@ -2020,33 +2007,32 @@ def detect_rule_decision(
             resolved = f"{choice_obj.get('text', '')} {extra}".strip()
 
     low = resolved.lower()
+    choice_has_dice_tag = "🎲" in resolved
     domains = rule_engine.get("action_domains") or []
     all_kws = [kw for dm in domains for kw in (dm.get("keywords") or [])]
     has_action_kw = any((kw in resolved or str(kw).lower() in low) for kw in all_kws)
 
     meta_hints = trig.get("meta_hints") or []
-    if any(meta.lower() in low for meta in meta_hints) and not has_action_kw:
+    if any(meta.lower() in low for meta in meta_hints) and not has_action_kw and not choice_has_dice_tag:
         return None
 
     stage = str(ctx.get("stage") or "")
     stage_low = stage.lower()
     skip_stages = trig.get("skip_stages") or []
-    passive_hints = trig.get("passive_setup_hints") or []
     active_override = trig.get("active_override_hints") or []
     if skip_stages and any(s.lower() in stage_low for s in skip_stages):
-        if any(p.lower() in low for p in passive_hints) and not any(act.lower() in low for act in active_override):
+        if not choice_has_dice_tag and not any(act.lower() in low for act in active_override):
             return None
 
     settlement_stages = trig.get("settlement_stages") or []
-    settlement_admin = trig.get("settlement_admin_hints") or []
     if settlement_stages and any(s.lower() in stage_low for s in settlement_stages):
-        if any(p.lower() in low for p in settlement_admin) and not has_action_kw:
+        if not choice_has_dice_tag and not any(act.lower() in low for act in active_override):
             return None
 
     restricted_stages = trig.get("restricted_stages") or []
     restricted_active = trig.get("restricted_active_hints") or []
     if restricted_stages and any(s.lower() in stage_low for s in restricted_stages):
-        if not any(act.lower() in low for act in restricted_active):
+        if not choice_has_dice_tag and not any(act.lower() in low for act in restricted_active):
             return None
 
     domain_hits: Dict[str, List[str]] = {}
@@ -2071,11 +2057,7 @@ def detect_rule_decision(
         if len(ranked) > 1:
             secondary_attr = ranked[1][0]
             matched_kws.extend(ranked[1][1])
-    elif picked_choice_idx is not None and not any(p in low for p in ("继续", "跳过", "快进", "continue", "skip", "fast-forward")):
-        if skip_stages and any(s.lower() in stage_low for s in skip_stages):
-            return None
-        if restricted_stages and any(s.lower() in stage_low for s in restricted_stages):
-            return None
+    elif picked_choice_idx is not None and choice_has_dice_tag:
         for fb in trig.get("stage_choice_fallbacks") or []:
             skws = fb.get("stage_keywords") or []
             akws = fb.get("action_keywords") or []

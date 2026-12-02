@@ -204,6 +204,23 @@ def _check_gguf_shards_complete(gguf_path: Path) -> Tuple[bool, str]:
     return True, ""
 
 
+def _compute_gguf_total_bytes(gguf_path: Path) -> int:
+    m = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", gguf_path.name, re.I)
+    if not m:
+        return gguf_path.stat().st_size
+    total = int(m.group(2))
+    prefix = gguf_path.name[: m.start()]
+    total_bytes = 0
+    for idx in range(1, total + 1):
+        sp = gguf_path.parent / f"{prefix}-{idx:05d}-of-{total:05d}.gguf"
+        if sp.is_file():
+            try:
+                total_bytes += sp.stat().st_size
+            except OSError:
+                pass
+    return total_bytes or gguf_path.stat().st_size
+
+
 def _find_best_mmproj(gguf_path: Path) -> str:
     for cand in sorted(gguf_path.parent.glob("*mmproj*.gguf")):
         if cand.is_file():
@@ -240,7 +257,7 @@ def scan_local_models_sync(custom_paths: Optional[List[str]] = None) -> List[Dic
             engine = "strata" if is_strata else "llama"
             clean_stem = re.sub(r"-\d{5}-of-\d{5}$", "", gpath.stem, flags=re.I)
             mid = f"local/{clean_stem}"
-            sz_gb = round(gpath.stat().st_size / (1024 ** 3), 2)
+            sz_gb = round(_compute_gguf_total_bytes(gpath) / (1024 ** 3), 2)
             mmproj = _find_best_mmproj(gpath)
             meta = {
                 "id": mid,
