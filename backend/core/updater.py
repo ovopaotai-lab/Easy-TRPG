@@ -26,6 +26,7 @@ _ALLOWED_ROOT_FILES = {
     "version.json",
     "requirements.txt",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     ".gitignore",
@@ -65,6 +66,10 @@ def parse_version_tuple(ver: str) -> Tuple[int, Tuple[int, int, int, int], int]:
     m_rev = re.search(r"(?:r|rev|patch|hotfix|p)[_\-\s]*(\d+)", tail)
     if m_rev:
         rev = int(m_rev.group(1))
+    else:
+        m_let = re.match(r"^[_\-\s]*([a-z])$", tail.strip())
+        if m_let:
+            rev = ord(m_let.group(1)) - ord("a") + 1
     return (stage, (nums[0], nums[1], nums[2], nums[3]), rev)
 
 

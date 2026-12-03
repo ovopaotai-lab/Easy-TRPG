@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
-from backend.config import BASE_DIR, ENGINE_LOGS_DIR
+from backend.config import APP_VERSION, BASE_DIR, ENGINE_LOGS_DIR
 from backend.engines.hardware import (
     detect_system_ram_gib,
     get_hardware_snapshot_sync,
@@ -53,31 +53,129 @@ def find_llama_server_exe() -> Optional[Path]:
     return None
 
 
-def get_optimal_ctx_tokens(requested_k: int, gguf_path: str = "", low_spec: bool = False) -> int:
+def get_optimal_ctx_tokens(
+    requested_k: int,
+    gguf_path: str = "",
+    low_spec: bool = False,
+    vram_mib_override: int = 0,
+) -> int:
     req_tok = max(4096, int(requested_k or 32) * 1024)
-    nv = probe_nvidia_gpu_sync()
-    vram_mib = nv["vram_total_mib"]
-    if low_spec or (nv["has_nvidia"] and vram_mib <= 6500):
+    if vram_mib_override > 0:
+        has_gpu_vram = True
+        vram_mib = int(vram_mib_override)
+    else:
+        nv = probe_nvidia_gpu_sync()
+        has_gpu_vram = bool(nv["has_nvidia"])
+        vram_mib = nv["vram_total_mib"]
+    if low_spec or (has_gpu_vram and vram_mib <= 6500):
         return min(req_tok, 8192)
-    if nv["has_nvidia"] and vram_mib <= 10500:
+    if has_gpu_vram and vram_mib <= 10500:
         return min(req_tok, 16384)
-    if nv["has_nvidia"] and vram_mib <= 14500:
+    if has_gpu_vram and vram_mib <= 14500:
         return min(req_tok, 32768)
-    if nv["has_nvidia"] and vram_mib <= 18500:
+    if has_gpu_vram and vram_mib <= 18500:
         return min(req_tok, 65536)
     return min(req_tok, 98304)
 
 
+def _relative_backend_env_path(dll_path: Path, ls_dir: Path) -> str:
+    """Return ASCII-safe relative backend path under engine/llama when possible."""
+    try:
+        return str(dll_path.relative_to(ls_dir))
+    except ValueError:
+        return str(dll_path)
+
+
+_DEVICE_LINE_RE = re.compile(
+    r"^\s*((?:CUDA|Vulkan)\d+)\s*:\s*(.+?)\s*\(\s*(\d+)\s*MiB(?:\s*,\s*(\d+)\s*MiB\s*free)?\s*\)",
+    re.IGNORECASE,
+)
+_SHARD_NAME_RE = re.compile(r"^(.*)-(\d{5})-of-(\d{5})(\.gguf)$", re.IGNORECASE)
+_IGPU_KEYWORDS = (
+    "intel(r) uhd",
+    "intel(r) iris",
+    "intel(r) hd",
+    "microsoft basic render",
+    "amd radeon(tm) graphics",
+)
+
+
+def _parse_llama_devices_output(out: str, prefix: str) -> List[Dict[str, Any]]:
+    """Parse `llama-server --list-devices` lines matching `CUDA*` or `Vulkan*`."""
+    pfx = (prefix or "").strip().lower()
+    devices: List[Dict[str, Any]] = []
+    for ln in (out or "").splitlines():
+        m = _DEVICE_LINE_RE.match(ln)
+        if not m:
+            continue
+        dev_id = m.group(1).strip()
+        if pfx and not dev_id.lower().startswith(pfx):
+            continue
+        vram_mib = int(m.group(3))
+        free_mib = int(m.group(4)) if m.group(4) else vram_mib
+        devices.append(
+            {
+                "id": dev_id,
+                "name": m.group(2).strip(),
+                "vram_mib": vram_mib,
+                "free_mib": free_mib,
+            }
+        )
+    return devices
+
+
+def _pick_best_gpu_device(devices: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Prefer discrete GPUs ahead of integrated/software adapters, breaking ties by highest VRAM."""
+    if not devices:
+        return None
+    has_discrete = any(not any(k in d["name"].lower() for k in _IGPU_KEYWORDS) for d in devices)
+
+    def _rank(d: Dict[str, Any]) -> Tuple[int, int, int]:
+        low = d["name"].lower()
+        is_igpu = any(k in low for k in _IGPU_KEYWORDS)
+        tier = 0 if (is_igpu and has_discrete) else 1
+        return (tier, int(d.get("vram_mib") or 0), int(d.get("free_mib") or 0))
+
+    return max(devices, key=_rank)
+
+
+def _estimate_gguf_total_mib(gguf_path: Path) -> int:
+    """Return total GGUF size in MiB, summing all shards if this file is sharded."""
+    try:
+        m = _SHARD_NAME_RE.match(gguf_path.name)
+        if m:
+            stem, total_cnt, ext = m.group(1), int(m.group(3)), m.group(4)
+            total_bytes = 0
+            found = 0
+            for idx in range(1, max(2, total_cnt + 1)):
+                shard_p = gguf_path.parent / f"{stem}-{idx:05d}-of-{total_cnt:05d}{ext}"
+                if shard_p.is_file():
+                    total_bytes += shard_p.stat().st_size
+                    found += 1
+            if found > 0 and total_bytes > 0:
+                return max(0, total_bytes // (1024 * 1024))
+        if gguf_path.is_file():
+            return max(0, gguf_path.stat().st_size // (1024 * 1024))
+    except Exception:
+        pass
+    return 0
+
+
 def select_adaptive_llama_backend_sync(llama_exe: Path) -> Dict[str, str]:
-    """Select best GGML backend in priority: CUDA 13 -> CUDA 12 -> Vulkan -> CPU."""
+    """Select best GGML backend in priority: CUDA 13/12 -> Vulkan -> CPU."""
     global _CACHED_BACKEND
-    if _CACHED_BACKEND is not None and _CACHED_BACKEND.get("exe") == str(llama_exe):
+    if (
+        _CACHED_BACKEND is not None
+        and _CACHED_BACKEND.get("exe") == str(llama_exe)
+        and _CACHED_BACKEND.get("backend") in ("cuda", "vulkan")
+    ):
         return dict(_CACHED_BACKEND)
 
     ls_dir = llama_exe.parent
     nv = probe_nvidia_gpu_sync()
     drv_num = nv["driver_num"]
     has_nv = nv["has_nvidia"]
+    force_no_nv = os.environ.get("FORCE_NO_NVIDIA") == "1" or os.environ.get("FORCE_GPU_VRAM_MIB", "").strip() == "0"
 
     cf = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
     si = None
@@ -86,79 +184,155 @@ def select_adaptive_llama_backend_sync(llama_exe: Path) -> Dict[str, str]:
         si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
         si.wShowWindow = 0
 
-    def _probe(dll_path: Path, expect: str) -> bool:
+    probe_notes: List[str] = []
+
+    def _probe(dll_path: Path, expect: str) -> Tuple[bool, str]:
+        label = f"{dll_path.parent.name}/{dll_path.name}"
         if not dll_path.is_file():
-            return False
+            probe_notes.append(f"{label}=missing")
+            return False, ""
         env = os.environ.copy()
         sep = ";" if os.name == "nt" else ":"
-        env["PATH"] = sep.join(x for x in (str(dll_path.parent), str(ls_dir), env.get("PATH", "")) if x)
+        rel_dirs = (dll_path.parent.name, ".") if dll_path.parent != ls_dir else (".",)
+        path_parts = (*rel_dirs, str(dll_path.parent), str(ls_dir), env.get("PATH", ""))
+        env["PATH"] = sep.join(x for x in path_parts if x)
         if os.name != "nt":
-            env["LD_LIBRARY_PATH"] = sep.join(x for x in (str(dll_path.parent), str(ls_dir), env.get("LD_LIBRARY_PATH", "")) if x)
-        env["GGML_BACKEND_PATH"] = str(dll_path)
+            ld_parts = (*rel_dirs, str(dll_path.parent), str(ls_dir), env.get("LD_LIBRARY_PATH", ""))
+            env["LD_LIBRARY_PATH"] = sep.join(x for x in ld_parts if x)
+        env["GGML_BACKEND_PATH"] = _relative_backend_env_path(dll_path, ls_dir)
+        t0 = time.monotonic()
         try:
             r = subprocess.run(
                 [str(llama_exe), "--list-devices"],
                 env=env,
+                cwd=str(ls_dir),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="ignore",
                 creationflags=cf,
                 startupinfo=si,
-                timeout=4.5,
+                timeout=30.0,
             )
+            dt = time.monotonic() - t0
             out = (r.stdout or "") + "\n" + (r.stderr or "")
-            return expect.lower() in out.lower()
-        except Exception:
-            return False
+            matched = expect.lower() in out.lower()
+            probe_notes.append(f"{label}={'ok' if matched else f'rc={r.returncode}'}({dt:.1f}s)")
+            return matched, out
+        except subprocess.TimeoutExpired:
+            dt = time.monotonic() - t0
+            probe_notes.append(f"{label}=timeout({dt:.1f}s)")
+            return False, ""
+        except Exception as exc:
+            dt = time.monotonic() - t0
+            probe_notes.append(f"{label}=err({type(exc).__name__},{dt:.1f}s)")
+            return False, ""
 
     backend_name = "cpu"
     backend_dll = ""
     extra_bin_dir = ""
+    device_id = ""
+    device_name = ""
+    probed_vram_mib = ""
 
     if os.name == "nt":
         cuda_cands: List[Path] = []
-        if has_nv:
-            # Only attempt CUDA 13 when driver >= 580; otherwise prefer CUDA 12 first
-            if drv_num >= 580.0 or drv_num == 0.0:
-                cuda_cands.append(ls_dir / "cuda_v13" / "ggml-cuda.dll")
-            cuda_cands.append(ls_dir / "cuda_v12" / "ggml-cuda.dll")
-            cuda_cands.append(ls_dir / "ggml-cuda.dll")
+        if not force_no_nv:
+            # Always try CUDA DLLs even if nvidia-smi failed; order CUDA 13 first only when driver >= 580
+            if has_nv and drv_num >= 580.0:
+                cuda_cands = [
+                    ls_dir / "cuda_v13" / "ggml-cuda.dll",
+                    ls_dir / "cuda_v12" / "ggml-cuda.dll",
+                    ls_dir / "ggml-cuda.dll",
+                ]
+            else:
+                cuda_cands = [
+                    ls_dir / "cuda_v12" / "ggml-cuda.dll",
+                    ls_dir / "cuda_v13" / "ggml-cuda.dll",
+                    ls_dir / "ggml-cuda.dll",
+                ]
         for cdll in cuda_cands:
-            if _probe(cdll, "cuda0"):
+            ok, out_txt = _probe(cdll, "cuda0")
+            if ok:
                 backend_name = "cuda"
                 backend_dll = str(cdll)
                 extra_bin_dir = str(cdll.parent)
+                devs = _parse_llama_devices_output(out_txt, "cuda")
+                best = _pick_best_gpu_device(devs)
+                if best:
+                    probed_vram_mib = str(best["vram_mib"])
+                    device_name = best["name"]
                 break
         if backend_name == "cpu":
             for vdll in (ls_dir / "vulkan" / "ggml-vulkan.dll", ls_dir / "ggml-vulkan.dll"):
-                if _probe(vdll, "vulkan0"):
+                ok, out_txt = _probe(vdll, "vulkan0")
+                if ok:
                     backend_name = "vulkan"
                     backend_dll = str(vdll)
                     extra_bin_dir = str(vdll.parent)
+                    devs = _parse_llama_devices_output(out_txt, "vulkan")
+                    best = _pick_best_gpu_device(devs)
+                    if best:
+                        probed_vram_mib = str(best["vram_mib"])
+                        device_name = best["name"]
+                        if len(devs) > 1:
+                            device_id = best["id"]
                     break
     else:
-        for cso in (ls_dir / "cuda_v13" / "libggml-cuda.so", ls_dir / "libggml-cuda.so", ls_dir / "ggml-cuda.so"):
-            if _probe(cso, "cuda0"):
+        cuda_cands_posix: List[Path] = []
+        if not force_no_nv:
+            cuda_cands_posix = [
+                ls_dir / "cuda_v13" / "libggml-cuda.so",
+                ls_dir / "cuda_v12" / "libggml-cuda.so",
+                ls_dir / "libggml-cuda.so",
+                ls_dir / "ggml-cuda.so",
+            ]
+        for cso in cuda_cands_posix:
+            ok, out_txt = _probe(cso, "cuda0")
+            if ok:
                 backend_name = "cuda"
                 backend_dll = str(cso)
                 extra_bin_dir = str(cso.parent)
+                devs = _parse_llama_devices_output(out_txt, "cuda")
+                best = _pick_best_gpu_device(devs)
+                if best:
+                    probed_vram_mib = str(best["vram_mib"])
+                    device_name = best["name"]
                 break
         if backend_name == "cpu":
             for vso in (ls_dir / "vulkan" / "libggml-vulkan.so", ls_dir / "libggml-vulkan.so", ls_dir / "ggml-vulkan.so"):
-                if _probe(vso, "vulkan0"):
+                ok, out_txt = _probe(vso, "vulkan0")
+                if ok:
                     backend_name = "vulkan"
                     backend_dll = str(vso)
                     extra_bin_dir = str(vso.parent)
+                    devs = _parse_llama_devices_output(out_txt, "vulkan")
+                    best = _pick_best_gpu_device(devs)
+                    if best:
+                        probed_vram_mib = str(best["vram_mib"])
+                        device_name = best["name"]
+                        if len(devs) > 1:
+                            device_id = best["id"]
                     break
 
+    probe_summary = "; ".join(probe_notes)
+    backend_dll_env = _relative_backend_env_path(Path(backend_dll), ls_dir) if backend_dll else ""
     res = {
         "exe": str(llama_exe),
         "backend": backend_name,
         "backend_dll": backend_dll,
+        "backend_dll_env": backend_dll_env,
         "extra_bin_dir": extra_bin_dir,
+        "device": device_id,
+        "device_name": device_name,
+        "vram_mib": probed_vram_mib,
+        "probe_summary": probe_summary,
     }
-    _CACHED_BACKEND = dict(res)
+    if backend_name in ("cuda", "vulkan"):
+        logger.info("Selected llama.cpp GPU backend=%s device=%s (%s) probes=[%s]", backend_name, device_id or "auto", device_name or "unknown", probe_summary)
+        _CACHED_BACKEND = dict(res)
+    else:
+        logger.warning("llama.cpp fell back to CPU mode (probes=[%s]); NOT caching CPU backend.", probe_summary)
     return res
 
 
@@ -176,7 +350,8 @@ def build_adaptive_llama_launch_plan(
     bk = select_adaptive_llama_backend_sync(llama_exe)
     has_gpu = bk["backend"] in ("cuda", "vulkan")
     hw = get_hardware_snapshot_sync(use_cache=True)
-    vram_mib = hw["vram_total_mib"] if has_gpu else 0
+    probed_vram = int(bk.get("vram_mib") or 0) if str(bk.get("vram_mib") or "").isdigit() else 0
+    vram_mib = (hw["vram_total_mib"] or probed_vram) if has_gpu else 0
     sys_ram_gib = hw["ram_total_gib"] or detect_system_ram_gib()
     eff_par = max(1, min(16, int(req_parallel or 1)))
 
@@ -201,9 +376,24 @@ def build_adaptive_llama_launch_plan(
         ubatch_sz = 512
 
     if eff_par == 1:
-        base_ctx = get_optimal_ctx_tokens(96, str(gguf_path), low_spec=is_low_spec)
-        total_ctx = max(base_ctx, int(slot_ctx_tokens or 0))
+        base_ctx = get_optimal_ctx_tokens(
+            96,
+            str(gguf_path),
+            low_spec=is_low_spec,
+            vram_mib_override=vram_mib if has_gpu else 0,
+        )
         kv_type = "q8_0" if (not is_low_spec and (vram_mib >= 14000 or not has_gpu)) else "q4_0"
+        if has_gpu and vram_mib > 0:
+            gguf_mib = _estimate_gguf_total_mib(gguf_path)
+            if gguf_mib > 0:
+                headroom_mib = vram_mib - gguf_mib
+                if headroom_mib < 2500:
+                    kv_type = "q4_0"
+                    base_ctx = min(base_ctx, 16384)
+                elif headroom_mib < 5000:
+                    kv_type = "q4_0"
+                    base_ctx = min(base_ctx, 32768)
+        total_ctx = max(base_ctx, int(slot_ctx_tokens or 0))
     else:
         per_slot = max(8192, int(slot_ctx_tokens or 32768))
         total_ctx = min(524288, per_slot * eff_par)
@@ -238,6 +428,8 @@ def build_adaptive_llama_launch_plan(
     if eff_par > 1:
         cmd.append("-kvu")
     if has_gpu:
+        if bk.get("device"):
+            cmd.extend(["--device", bk["device"]])
         cmd.extend(["-fa", "on", "--fit", "on", "--fit-target", str(fit_margin_mib)])
     else:
         cpu_cnt = os.cpu_count() or 8
@@ -251,18 +443,35 @@ def build_adaptive_llama_launch_plan(
             cmd.append("--no-mmproj-offload")
 
     env = os.environ.copy()
-    ls_dir = str(llama_exe.parent)
+    ls_dir_p = llama_exe.parent
+    ls_dir = str(ls_dir_p)
     extra = bk.get("extra_bin_dir") or ""
     sep = ";" if os.name == "nt" else ":"
-    env["PATH"] = sep.join(x for x in (extra, ls_dir, env.get("PATH", "")) if x)
+    rel_extra = ""
+    if extra:
+        try:
+            rel_extra = str(Path(extra).relative_to(ls_dir_p))
+        except ValueError:
+            rel_extra = ""
+    rel_dirs = (rel_extra, ".") if rel_extra else (".",)
+    env["PATH"] = sep.join(x for x in (*rel_dirs, extra, ls_dir, env.get("PATH", "")) if x)
     if os.name != "nt":
         strata_eng = str(BASE_DIR / "engine" / "strata" / "engine")
-        env["LD_LIBRARY_PATH"] = sep.join(x for x in (extra, ls_dir, strata_eng, env.get("LD_LIBRARY_PATH", "")) if x)
-    if bk.get("backend_dll"):
-        env["GGML_BACKEND_PATH"] = bk["backend_dll"]
+        env["LD_LIBRARY_PATH"] = sep.join(x for x in (*rel_dirs, extra, ls_dir, strata_eng, env.get("LD_LIBRARY_PATH", "")) if x)
+    backend_dll_env = bk.get("backend_dll_env") or (
+        _relative_backend_env_path(Path(bk["backend_dll"]), ls_dir_p) if bk.get("backend_dll") else ""
+    )
+    if backend_dll_env:
+        env["GGML_BACKEND_PATH"] = backend_dll_env
 
     meta = {
         "backend": bk["backend"],
+        "backend_dll": bk.get("backend_dll") or "",
+        "device": bk.get("device") or "",
+        "device_name": bk.get("device_name") or "",
+        "vram_mib": vram_mib,
+        "ram_gib": sys_ram_gib,
+        "probe_summary": bk.get("probe_summary") or "",
         "total_ctx": total_ctx,
         "kv_type": kv_type,
         "batch_size": batch_sz,
@@ -413,8 +622,26 @@ async def ensure_llama_ready(
 
     ENGINE_LOGS_DIR.mkdir(parents=True, exist_ok=True)
     log_file = ENGINE_LOGS_DIR / "llama-server.log"
+    log_fh = open(log_file, "w", encoding="utf-8", errors="ignore")
+    diag_line_1 = (
+        f"[easy-trpg] ver={APP_VERSION} launch llama-server backend={plan_meta['backend']} "
+        f"device={plan_meta.get('device') or 'auto'} ({plan_meta.get('device_name') or 'unknown'}) "
+        f"vram_mib={plan_meta.get('vram_mib', 0)} ram_gib={plan_meta.get('ram_gib', 0)} "
+        f"low_spec={int(bool(plan_meta.get('low_spec')))} batch={plan_meta['batch_size']} "
+        f"ctx={plan_meta['total_ctx']} kv={plan_meta['kv_type']}"
+    )
+    diag_line_2 = (
+        f"[easy-trpg] dll={plan_meta.get('backend_dll') or 'none'} "
+        f"probes=[{plan_meta.get('probe_summary') or ''}]"
+    )
+    logger.info("%s | %s", diag_line_1, diag_line_2)
+    try:
+        log_fh.write(f"{diag_line_1}\n{diag_line_2}\n")
+        log_fh.flush()
+    except Exception:
+        pass
     kwargs: Dict[str, Any] = {
-        "stdout": open(log_file, "w", encoding="utf-8", errors="ignore"),
+        "stdout": log_fh,
         "stderr": subprocess.STDOUT,
         "cwd": str(llama_exe.parent),
         "env": env,

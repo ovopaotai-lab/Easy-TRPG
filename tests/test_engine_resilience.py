@@ -269,6 +269,125 @@ class EngineResilienceTests(unittest.TestCase):
             sh2.write_bytes(b"y" * 250)
             self.assertEqual(supervisor._compute_gguf_total_bytes(sh1), 550)
 
+    def test_llama_backend_probes_cuda_when_nvidia_smi_missing_and_never_caches_cpu(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            llama_dir = root / "AI跑团工作台_Windows纯净版_alpha2.0" / "engine" / "llama"
+            (llama_dir / "cuda_v13").mkdir(parents=True, exist_ok=True)
+            (llama_dir / "cuda_v12").mkdir(parents=True, exist_ok=True)
+            (llama_dir / "vulkan").mkdir(parents=True, exist_ok=True)
+            llama_exe = llama_dir / "llama-server.exe"
+            llama_exe.write_bytes(b"EXE")
+            c13 = llama_dir / "cuda_v13" / "ggml-cuda.dll"
+            c12 = llama_dir / "cuda_v12" / "ggml-cuda.dll"
+            vulk = llama_dir / "vulkan" / "ggml-vulkan.dll"
+            c13.write_bytes(b"DLL")
+            c12.write_bytes(b"DLL")
+            vulk.write_bytes(b"DLL")
+
+            saved_cache = llama_manager._CACHED_BACKEND
+            llama_manager._CACHED_BACKEND = None
+            seen_probes: list[tuple[str, float, str | None]] = []
+            rel_c12 = str(Path("cuda_v12") / "ggml-cuda.dll")
+
+            def _fake_fail_probe(cmd, env=None, timeout=0, **kwargs):
+                dll = str((env or {}).get("GGML_BACKEND_PATH") or "")
+                seen_probes.append((dll, float(timeout), kwargs.get("cwd")))
+                if dll == rel_c12:
+                    raise llama_manager.subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
+                return SimpleNamespace(returncode=1, stdout="", stderr="no device")
+
+            try:
+                with patch.object(llama_manager, "probe_nvidia_gpu_sync", return_value={"has_nvidia": False, "driver_num": 0.0, "vram_total_mib": 0}), \
+                     patch.object(llama_manager.subprocess, "run", side_effect=_fake_fail_probe):
+                    res_cpu = llama_manager.select_adaptive_llama_backend_sync(llama_exe)
+
+                self.assertEqual(res_cpu["backend"], "cpu")
+                # CPU fallback must NEVER poison global cache
+                self.assertIsNone(llama_manager._CACHED_BACKEND)
+                # CUDA 12 was attempted first with ASCII relative path, cwd=engine/llama, and >= 30s timeout
+                self.assertEqual(seen_probes[0][0], rel_c12)
+                self.assertTrue(seen_probes[0][0].isascii())
+                self.assertGreaterEqual(seen_probes[0][1], 30.0)
+                self.assertEqual(seen_probes[0][2], str(llama_dir))
+                self.assertIn("timeout", res_cpu["probe_summary"])
+
+                # Next call must re-probe rather than sticking to CPU, and cache GPU success
+                def _fake_cuda_ok(cmd, env=None, timeout=0, **kwargs):
+                    return SimpleNamespace(
+                        returncode=0,
+                        stdout="Available devices:\n  CUDA0: NVIDIA GeForce RTX 4060 (8188 MiB, 7800 MiB free)\n",
+                        stderr="",
+                    )
+
+                with patch.object(llama_manager, "probe_nvidia_gpu_sync", return_value={"has_nvidia": False, "driver_num": 0.0, "vram_total_mib": 0}), \
+                     patch.object(llama_manager.subprocess, "run", side_effect=_fake_cuda_ok):
+                    res_gpu = llama_manager.select_adaptive_llama_backend_sync(llama_exe)
+
+                self.assertEqual(res_gpu["backend"], "cuda")
+                self.assertEqual(res_gpu["backend_dll_env"], rel_c12)
+                self.assertEqual(res_gpu["vram_mib"], "8188")
+                self.assertIsNotNone(llama_manager._CACHED_BACKEND)
+                self.assertEqual(llama_manager._CACHED_BACKEND["backend"], "cuda")
+            finally:
+                llama_manager._CACHED_BACKEND = saved_cache
+
+    def test_llama_vulkan_picks_discrete_gpu_over_igpu_and_tight_vram_uses_q4_kv(self) -> None:
+        devs = llama_manager._parse_llama_devices_output(
+            "Available devices:\n"
+            "  Vulkan0: Intel(R) UHD Graphics 770 (16200 MiB, 15000 MiB free)\n"
+            "  Vulkan1: NVIDIA GeForce RTX 4080 (16376 MiB, 15500 MiB free)\n",
+            "vulkan",
+        )
+        best = llama_manager._pick_best_gpu_device(devs)
+        self.assertIsNotNone(best)
+        self.assertEqual(best["id"], "Vulkan1")
+
+        # Even if AMD iGPU reports 48 GB shared RAM, discrete RTX must still win
+        devs2 = llama_manager._parse_llama_devices_output(
+            "  Vulkan0: AMD Radeon(TM) Graphics (48756 MiB, 46319 MiB free)\n"
+            "  Vulkan1: NVIDIA GeForce RTX 4070 (12282 MiB, 11800 MiB free)\n",
+            "vulkan",
+        )
+        self.assertEqual(llama_manager._pick_best_gpu_device(devs2)["id"], "Vulkan1")
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            llama_exe = root / "engine" / "llama" / "llama-server.exe"
+            llama_exe.parent.mkdir(parents=True, exist_ok=True)
+            llama_exe.write_bytes(b"EXE")
+            gguf = root / "models" / "Big27B-Q4_K_M.gguf"
+            gguf.parent.mkdir(parents=True, exist_ok=True)
+            gguf.write_bytes(b"GGUF")
+
+            fake_bk = {
+                "exe": str(llama_exe),
+                "backend": "vulkan",
+                "backend_dll": str(llama_exe.parent / "vulkan" / "ggml-vulkan.dll"),
+                "extra_bin_dir": str(llama_exe.parent / "vulkan"),
+                "device": "Vulkan1",
+                "device_name": "NVIDIA GeForce RTX 4080",
+                "vram_mib": "16376",
+                "probe_summary": "vulkan/ggml-vulkan.dll=ok",
+            }
+            fake_hw = {"has_nvidia": False, "driver_num": 0.0, "vram_total_mib": 0, "vram_free_mib": 0, "ram_total_gib": 32}
+            with patch.object(llama_manager, "select_adaptive_llama_backend_sync", return_value=fake_bk), \
+                 patch.object(llama_manager, "get_hardware_snapshot_sync", return_value=fake_hw), \
+                 patch.object(llama_manager, "probe_nvidia_gpu_sync", return_value=fake_hw), \
+                 patch.object(llama_manager, "_estimate_gguf_total_mib", return_value=15400):
+                cmd, env, meta = llama_manager.build_adaptive_llama_launch_plan(
+                    llama_exe, gguf, "local/Big27B", 11435, low_spec_mode="auto"
+                )
+
+            self.assertEqual(env["GGML_BACKEND_PATH"], str(Path("vulkan") / "ggml-vulkan.dll"))
+            self.assertTrue(env["GGML_BACKEND_PATH"].isascii())
+            self.assertEqual(meta["vram_mib"], 16376)
+            self.assertEqual(meta["kv_type"], "q4_0")
+            self.assertLessEqual(meta["total_ctx"], 16384)
+            self.assertIn("--device", cmd)
+            dev_arg_idx = cmd.index("--device")
+            self.assertEqual(cmd[dev_arg_idx + 1], "Vulkan1")
+
 
 if __name__ == "__main__":
     unittest.main()

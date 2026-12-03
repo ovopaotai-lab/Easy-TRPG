@@ -6,7 +6,20 @@
 
 ---
 
-## v2.1（最新）
+## v2.1.1（最新）
+
+### 重要更新
+1. **多卡 Vulkan 独显优先与显存自适应**：在多显卡 Vulkan 环境下自动识别并跳过核显 / 软件渲染器（如 Intel UHD/Iris、AMD Radeon Graphics），通过 `--device` 显式锁定独立显卡，并将探测显存同步用于上下文分档；显存余量紧张时自动切换 `q4_0` KV 缓存并收紧默认上下文，减少显存溢出回退。
+2. **启动诊断日志与一键更新增强**：`data/engine_logs/llama-server.log` 首行新增版本号、后端类型、显卡名称、显存/内存、`low_spec`、`batch` 与各后端探测精确耗时；一键更新同步 `CHANGELOG.md` 并新增字母后缀版本号比较支持。
+
+### 问题修复（Debug）
+1. **修复桌面冷启动 / 慢盘环境下本地引擎误切纯 CPU（`-ngl 0`）**：将 `llama-server` 显卡探测超时由 `4.5s` 提升至 `30s`（兼容首次冷启动 / Windows Defender 扫描大体积 CUDA DLL），并禁止缓存 `"cpu"` 回退结果；`nvidia-smi` 增加 `System32` / `NVSMI` 路径回退，即使查询失败也仍主动尝试 CUDA 12/13。
+2. **修复繁体 / 非简体中文 Windows 路径编码导致 GPU DLL 加载失败**：`GGML_BACKEND_PATH` 统一改用纯 ASCII 相对路径（如 `cuda_v13\ggml-cuda.dll`）并锁定 `cwd=engine/llama`，前置相对搜索目录进 `PATH` / `LD_LIBRARY_PATH`，免疫 CP950/CP1252 等系统编码乱码。
+3. **修复本地 `llama-server` 运行 Qwen3.8 模型偶发 HTTP 500 `System message must be at the beginning`**：自动将对话中段及尾部的 `system` 消息折叠回邻近 `user` 轮次，同时保留索引 0 系统提示的 KV 缓存前缀与多模态图片/音视频分片。
+
+---
+
+## v2.1
 
 ### 重要更新
 1. **全面中英文双语体验**：界面文本以及全部内置剧本、配套角色卡、开局配置卡、规则引擎与 Prompt 完整英文化；顶部导航、设置页与新手引导均支持一键切换 `中文 / EN`，自动同步未自定义改动的内置剧本并完整保留用户自定义内容。

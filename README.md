@@ -1,4 +1,4 @@
-# 一键跑团 (Easy-TRPG) · 2.1
+# 一键跑团 (Easy-TRPG) · 2.1.1
 
 一键下载就能运行的本地ai软件，真真正正做到0基础本地部署。
 免安装，免注册，免配置环境。内含聊天，跑团，酒馆，角色卡等功能。
@@ -33,9 +33,9 @@
 
 | 文件名 | 适合谁？ |
 | :--- | :--- |
-| **[AI跑团工作台_Windows纯净版_2.1.zip](https://huggingface.co/dongfangshuo/Easy-TRPG/resolve/main/AI%E8%B7%91%E5%9B%A2%E5%B7%A5%E4%BD%9C%E5%8F%B0_Windows%E7%BA%AF%E5%87%80%E7%89%88_2.1.zip)** | **推荐下载**。适合有独立显卡的 Windows 电脑（本地跑模型 + 在线 API 都能用）。 |
-| **[AI跑团工作台_API纯净版_2.1.zip](https://huggingface.co/dongfangshuo/Easy-TRPG/resolve/main/AI%E8%B7%91%E5%9B%A2%E5%B7%A5%E4%BD%9C%E5%8F%B0_API%E7%BA%AF%E5%87%80%E7%89%88_2.1.zip)** | 适合没显卡的轻薄本，只连在线 API。 |
-| **[AI跑团工作台_Linux纯净版_2.1.tar.gz](https://huggingface.co/dongfangshuo/Easy-TRPG/resolve/main/AI%E8%B7%91%E5%9B%A2%E5%B7%A5%E4%BD%9C%E5%8F%B0_Linux%E7%BA%AF%E5%87%80%E7%89%88_2.1.tar.gz)** | Linux 系统专用。 |
+| **[AI跑团工作台_Windows纯净版_2.1.1.zip](https://huggingface.co/dongfangshuo/Easy-TRPG/resolve/main/AI%E8%B7%91%E5%9B%A2%E5%B7%A5%E4%BD%9C%E5%8F%B0_Windows%E7%BA%AF%E5%87%80%E7%89%88_2.1.1.zip)** | **推荐下载**。适合有独立显卡的 Windows 电脑（本地跑模型 + 在线 API 都能用）。 |
+| **[AI跑团工作台_API纯净版_2.1.1.zip](https://huggingface.co/dongfangshuo/Easy-TRPG/resolve/main/AI%E8%B7%91%E5%9B%A2%E5%B7%A5%E4%BD%9C%E5%8F%B0_API%E7%BA%AF%E5%87%80%E7%89%88_2.1.1.zip)** | 适合没显卡的轻薄本，只连在线 API。 |
+| **[AI跑团工作台_Linux纯净版_2.1.1.tar.gz](https://huggingface.co/dongfangshuo/Easy-TRPG/resolve/main/AI%E8%B7%91%E5%9B%A2%E5%B7%A5%E4%BD%9C%E5%8F%B0_Linux%E7%BA%AF%E5%87%80%E7%89%88_2.1.1.tar.gz)** | Linux 系统专用。 |
 
 ---
 
@@ -45,7 +45,20 @@
 > [查看独立完整更新日志子页面 (CHANGELOG.md)](./CHANGELOG.md)
 
 <details open>
-<summary><strong>v2.1 · 重要更新与问题修复（当前最新）</strong></summary>
+<summary><strong>v2.1.1 · 重要更新与问题修复（当前最新）</strong></summary>
+
+- **重要更新**：
+  - **多卡 Vulkan 独显优先与显存自适应**：多显卡 Vulkan 自动跳过核显并用 `--device` 锁定独显，探测显存同步用于上下文分档；显存余量紧张时自动切换 `q4_0` KV 与安全上下文。
+  - **诊断日志与一键更新增强**：`llama-server.log` 首行新增版本号、后端、显存/内存、`low_spec`、`batch` 与各后端探测耗时；支持字母后缀版本比较并同步更新 `CHANGELOG.md`。
+- **问题修复（Debug）**：
+  - **修复桌面冷启动 / 慢盘误切纯 CPU**：显卡探测超时由 `4.5s` 提升至 `30s`、绝不缓存 CPU 回退结果；`nvidia-smi` 增加 `System32`/`NVSMI` 回退并在失败时仍主动尝试 CUDA 12/13。
+  - **修复繁体/非简体中文路径编码乱码**：`GGML_BACKEND_PATH` 改为纯 ASCII 相对路径并锁定 `cwd=engine/llama`。
+  - **修复本地 Qwen3.8 Jinja 500 报错**：自动将对话中段/尾部 `system` 消息折叠至邻近 `user` 轮次（保留首条 system KV 缓存前缀）。
+
+</details>
+
+<details>
+<summary><strong>v2.1 · 重要更新与问题修复</strong></summary>
 
 - **重要更新**：
   - **全面中英文双语体验**：界面文本、9 大内置剧本与配套角色卡/开局卡/规则引擎全面支持中英一键切换，未自定义修改的内置剧本随语言自动同步。

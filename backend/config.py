@@ -30,7 +30,7 @@ ACTIVE_PORT_FILE = DATA_DIR / ".active_server_port"
 for _d in (DATA_DIR, MODELS_DIR, MODEL_DIR, USERS_DIR, BACKUP_ROOT_DIR, ENGINE_LOGS_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
-APP_VERSION = "2.1"
+APP_VERSION = "2.1.1"
 SCHEMA_VERSION = 2
 CONTENT_SCALE_FEATURE_ENABLED = False
 

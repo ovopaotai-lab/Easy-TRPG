@@ -16,6 +16,98 @@ logger = logging.getLogger("easy_trpg.providers.openai")
 _LOCAL_STOP_SEQUENCES = ["<|im_end|>", "<|endoftext|>", "<|eot_id|>"]
 
 
+def _content_to_plain_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        return "\n".join(
+            str(p.get("text") or "").strip()
+            for p in content
+            if isinstance(p, dict) and p.get("type") == "text" and str(p.get("text") or "").strip()
+        ).strip()
+    return str(content or "").strip()
+
+
+def _merge_text_into_content(content: Any, extra: str, *, prepend: bool) -> Any:
+    chunk = str(extra or "").strip()
+    if not chunk:
+        return content
+    if isinstance(content, list):
+        parts = [dict(p) if isinstance(p, dict) else p for p in content]
+        text_indices = [i for i, p in enumerate(parts) if isinstance(p, dict) and p.get("type") == "text"]
+        if text_indices:
+            target_idx = text_indices[0] if prepend else text_indices[-1]
+            cur_t = str(parts[target_idx].get("text") or "").strip()
+            parts[target_idx]["text"] = (
+                f"{chunk}\n\n{cur_t}" if (prepend and cur_t) else (f"{cur_t}\n\n{chunk}" if cur_t else chunk)
+            )
+            return parts
+        new_part = {"type": "text", "text": chunk}
+        if prepend:
+            parts.insert(0, new_part)
+        else:
+            parts.append(new_part)
+        return parts
+    cur = str(content or "").strip()
+    if not cur:
+        return chunk
+    return f"{chunk}\n\n{cur}" if prepend else f"{cur}\n\n{chunk}"
+
+
+def normalize_messages_for_strict_jinja(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Merge consecutive leading system prompts at index 0 and fold any subsequent
+    mid-conversation or trailing system injections into adjacent user messages,
+    avoiding `System message must be at the beginning` Jinja errors in llama-server.
+    """
+    raw = list(messages or [])
+    if not raw:
+        return []
+
+    leading_sys: List[str] = []
+    idx = 0
+    while idx < len(raw) and str(raw[idx].get("role") or "").lower() == "system":
+        txt = _content_to_plain_text(raw[idx].get("content"))
+        if txt:
+            leading_sys.append(txt)
+        idx += 1
+
+    out: List[Dict[str, Any]] = []
+    if leading_sys:
+        out.append({"role": "system", "content": "\n\n".join(leading_sys)})
+
+    pending_sys: List[str] = []
+    for m in raw[idx:]:
+        role = str(m.get("role") or "user").lower()
+        if role == "system":
+            txt = _content_to_plain_text(m.get("content"))
+            if txt:
+                pending_sys.append(txt)
+            continue
+
+        msg_copy = dict(m)
+        if role == "user" and pending_sys:
+            msg_copy["content"] = _merge_text_into_content(
+                msg_copy.get("content"), "\n\n".join(pending_sys), prepend=True
+            )
+            pending_sys.clear()
+        elif isinstance(msg_copy.get("content"), list):
+            msg_copy["content"] = [dict(p) if isinstance(p, dict) else p for p in msg_copy["content"]]
+        out.append(msg_copy)
+
+    if pending_sys:
+        merged_tail = "\n\n".join(pending_sys)
+        last_user_idx = max((i for i, m in enumerate(out) if str(m.get("role") or "").lower() == "user"), default=-1)
+        if last_user_idx >= 0:
+            out[last_user_idx]["content"] = _merge_text_into_content(
+                out[last_user_idx].get("content"), merged_tail, prepend=False
+            )
+        else:
+            out.append({"role": "user", "content": merged_tail})
+
+    return out
+
+
 def build_openai_payload(
     *,
     model: str,
@@ -37,9 +129,10 @@ def build_openai_payload(
     freq_pen = float(params.get("frequency_penalty") if params.get("frequency_penalty") is not None else 0.0)
     pres_pen = float(params.get("presence_penalty") if params.get("presence_penalty") is not None else 0.0)
 
+    eff_messages = normalize_messages_for_strict_jinja(messages) if (is_local and engine == "llama") else messages
     body: Dict[str, Any] = {
         "model": model,
-        "messages": messages,
+        "messages": eff_messages,
         "temperature": temp,
         "top_p": top_p,
         "max_tokens": max_tok,

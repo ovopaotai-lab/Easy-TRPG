@@ -1,7 +1,7 @@
 {
-  "version": "2.1",
-  "package": "AI跑团工作台_API纯净版_2.1.zip",
-  "size": 809666,
-  "sha256": "8c4ee7b839f0fe4f7be9c623cb5ad935d10e97f0c0e9f6593dcfe6b66d0136fd",
-  "notes": "1. 全面中英文双语与剧本整合：界面及全套内置剧本/角色卡/开局卡完整英文化；五大独立战记无损整合进《高级跑团》，《极速跑团》新增5维交互开局页，《特警2》经典模式前置默认，并移除「旅人」多余人设；\n2. 重大决策判定与对话管控：改为重大决策/高风险动作才触发判定，桌面端左侧对话栏支持记忆式折叠/展开，新增单对话临时参数面板（对话 > 剧本 > 全局）；\n3. 根治截断/串台/卡死（Debug）：保留多轮完整面板锚点 + 缺面板单次自动续写防正文后截断，流式按 chat_id 严格隔离防串台，思考超时/循环自动切换直出重试，并修复多分片 GGUF 模型体积显示偏小与本地引擎误杀。"
+  "version": "2.1.1",
+  "package": "AI跑团工作台_API纯净版_2.1.1.zip",
+  "size": 815109,
+  "sha256": "a101e1b8f786abffb53cbfc32791a2fe21a600ff00bfbe4ff1d383125171e1ea",
+  "notes": "1. 显卡与显存探测加固：llama-server 显卡探测超时提升至 30 秒，绝不缓存 CPU 回退结果；nvidia-smi 增加 System32/NVSMI 回退并在失败时仍主动尝试 CUDA，GGML_BACKEND_PATH 改用纯 ASCII 相对路径并锁定工作目录，免疫繁体/非中文编码路径乱码；\n2. 多卡 Vulkan 与高密度日志诊断：多显卡 Vulkan 环境下优先选择独立显卡并通过 --device 显式指定；显存余量紧张时自动切换 q4_0 KV 并限制安全上下文；llama-server.log 首行新增版本号与每次探测耗时诊断头；\n3. 本地 Qwen3.8 严格 Jinja 兼容：自动将对话中段或尾部的 system 消息折叠回邻近 user 轮次，避免 llama-server 报 500 System message must be at the beginning。"
 }

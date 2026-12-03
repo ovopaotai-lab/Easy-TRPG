@@ -80,6 +80,24 @@ def detect_free_ram_gib() -> float:
         return float(max(2, detect_system_ram_gib() // 2))
 
 
+def _find_nvidia_smi() -> Optional[str]:
+    """Locate nvidia-smi binary via PATH or standard Windows System32/NVSMI locations."""
+    found = shutil.which("nvidia-smi")
+    if found:
+        return found
+    if os.name == "nt":
+        sys_root = Path(os.environ.get("SystemRoot") or r"C:\Windows")
+        cands = (
+            sys_root / "System32" / "nvidia-smi.exe",
+            Path(r"C:\Windows\System32\nvidia-smi.exe"),
+            Path(r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe"),
+        )
+        for cand in cands:
+            if cand.is_file():
+                return str(cand)
+    return None
+
+
 def probe_nvidia_gpu_sync() -> Dict[str, Any]:
     """Query nvidia-smi synchronously (call via asyncio.to_thread from async contexts)."""
     forced_vram = os.environ.get("FORCE_GPU_VRAM_MIB", "").strip()
@@ -87,7 +105,8 @@ def probe_nvidia_gpu_sync() -> Dict[str, Any]:
     if forced_vram == "0" or os.environ.get("FORCE_NO_NVIDIA") == "1":
         return {"has_nvidia": False, "gpu_name": "", "driver_version": "", "driver_num": 0.0, "vram_total_mib": 0, "vram_free_mib": 0, "temp_c": 0, "power_w": 0.0}
 
-    if not shutil.which("nvidia-smi"):
+    smi_bin = _find_nvidia_smi()
+    if not smi_bin:
         if forced_vram.isdigit() and int(forced_vram) > 0:
             drv_num = float(forced_drv) if forced_drv else 580.65
             return {
@@ -105,12 +124,12 @@ def probe_nvidia_gpu_sync() -> Dict[str, Any]:
     try:
         out = subprocess.check_output(
             [
-                "nvidia-smi",
+                smi_bin,
                 "--query-gpu=name,driver_version,memory.total,memory.free,temperature.gpu,power.draw",
                 "--format=csv,noheader,nounits",
             ],
             stderr=subprocess.DEVNULL,
-            timeout=3.0,
+            timeout=6.0,
             **_hidden_kw(),
         ).decode("utf-8", errors="ignore").strip()
         first_line = next((ln for ln in out.splitlines() if ln.strip()), "")

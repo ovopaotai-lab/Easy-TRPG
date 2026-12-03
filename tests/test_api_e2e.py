@@ -79,8 +79,15 @@ class ApiE2ETests(unittest.TestCase):
 
         r_ver = self.client.get("/api/system/version")
         self.assertEqual(r_ver.status_code, 200)
-        self.assertEqual(cfg.APP_VERSION, "2.1")
+        self.assertEqual(cfg.APP_VERSION, "2.1.1")
         self.assertEqual(r_ver.json()["version"], cfg.APP_VERSION)
+        from backend.core.updater import compare_versions
+        self.assertGreater(compare_versions("2.1.1", "2.1"), 0)
+        self.assertGreater(compare_versions("2.1.1", "2.1b"), 0)
+        self.assertGreater(compare_versions("2.1b", "2.1"), 0)
+        self.assertGreater(compare_versions("2.1c", "2.1b"), 0)
+        self.assertGreater(compare_versions("2.2", "2.1.1"), 0)
+        self.assertGreater(compare_versions("2.1", "alpha 2.0"), 0)
 
         r_pre = self.client.get("/api/system/preflight")
         self.assertEqual(r_pre.status_code, 200)

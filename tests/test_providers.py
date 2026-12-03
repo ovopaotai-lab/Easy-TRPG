@@ -129,6 +129,56 @@ class ProviderAdapterTests(unittest.TestCase):
         self.assertNotIn("presence_penalty", cloud_body)
         self.assertNotIn("frequency_penalty", cloud_body)
 
+    def test_llama_normalizes_mid_conversation_system_messages_for_strict_jinja(self) -> None:
+        msgs = [
+            {"role": "system", "content": "Base world setting"},
+            {"role": "user", "content": "Turn 1"},
+            {"role": "assistant", "content": "Reply 1"},
+            {"role": "system", "content": "Layer 2 dynamic state"},
+            {"role": "system", "content": "Author note before user"},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}},
+                    {"type": "text", "text": "Turn 2"},
+                ],
+            },
+            {"role": "system", "content": "Depth 0 author note"},
+        ]
+
+        llama_body = build_openai_payload(
+            model="local/Dongfangshuo-27B",
+            messages=msgs,
+            endpoint={"engine": "llama", "is_local": True},
+            params={},
+        )
+        lm = llama_body["messages"]
+        self.assertEqual([m["role"] for m in lm], ["system", "user", "assistant", "user"])
+        self.assertEqual(lm[0]["content"], "Base world setting")
+        last_u_parts = lm[3]["content"]
+        self.assertEqual(last_u_parts[0]["type"], "image_url")
+        merged_txt = last_u_parts[1]["text"]
+        self.assertIn("Layer 2 dynamic state", merged_txt)
+        self.assertIn("Author note before user", merged_txt)
+        self.assertIn("Turn 2", merged_txt)
+        self.assertIn("Depth 0 author note", merged_txt)
+
+        # Strata and cloud OpenAI endpoints leave messages untouched
+        strata_body = build_openai_payload(
+            model="local/Flash",
+            messages=msgs,
+            endpoint={"engine": "strata", "is_local": True},
+            params={},
+        )
+        self.assertEqual(len(strata_body["messages"]), len(msgs))
+        cloud_body = build_openai_payload(
+            model="gpt-4o",
+            messages=msgs,
+            endpoint={"engine": "openai", "is_local": False},
+            params={},
+        )
+        self.assertEqual(len(cloud_body["messages"]), len(msgs))
+
 
 if __name__ == "__main__":
     unittest.main()
